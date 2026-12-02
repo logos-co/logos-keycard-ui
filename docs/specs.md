@@ -24,6 +24,10 @@ The header says only what the app can observe:
 `keycard_module.readers()` lists empty readers too, which is what tells "Reader: no card" from "No
 reader". The view is event-driven: there is no manual Refresh button.
 
+Under the header, a notice says why no reader can be reached when `readers()` reports a `service`
+other than `ok`, with a command to copy where one is known for the distro. Not while a Shell is
+connected.
+
 ## Wallets
 
 A wallet is a keypair, identified by its master key (`seed:<keyUid>`). Cards holding the same seed

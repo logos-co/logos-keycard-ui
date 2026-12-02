@@ -64,6 +64,7 @@ Item {
         property string lastError: ""
         property string cardsJson: "[]"
         property string readersJson: "[]"
+        property string readerServiceJson: "{}"
         property string accountsJson: "[]"
         property string cardGroupsJson: "[]"
         property string walletsJson: JSON.stringify([{ id: probe.seed, name: "Savings", connected: false,
@@ -201,6 +202,41 @@ Item {
         probe.reset()
     }
 
+    function assertTheReaderServiceIsExplained() {
+        console.log("")
+        console.log("a smart-card service that can't be reached is explained, with a command that helps")
+        var banner = probe.find(view.item, "readerServiceBanner")
+        function report(service, os) { fake.readerServiceJson = JSON.stringify({ service: service, os: os }) }
+        var ubuntu = { platform: "linux", id: "ubuntu", idLike: "debian" }
+        var nixos = { platform: "linux", id: "nixos", idLike: "" }
+        check("an older module says nothing: no notice", banner.shown, false)
+        report("ok", ubuntu)
+        check("the service answers: no notice", banner.shown, false)
+        report("not_installed", ubuntu)
+        check("missing on Ubuntu: shown", banner.shown, true)
+        check("...with its command", banner.command, "sudo apt install pcscd && sudo systemctl enable --now pcscd.socket")
+        report("not_loadable", ubuntu)
+        check("a library that doesn't load has its own title", banner.title, "Card reader support can't be loaded")
+        check("...and a command", banner.command.length > 0, true)
+        report("not_allowed", ubuntu)
+        check("refused: shown, and no command helps", banner.shown + "/" + banner.command, "true/")
+        report("not_installed", nixos)
+        check("NixOS, no library: the service and the library", banner.command,
+              "services.pcscd.enable = true; environment.systemPackages = [ pkgs.pcsclite.lib ];")
+        report("not_running", nixos)
+        check("NixOS, no pcscd: the service", banner.command, "services.pcscd.enable = true;")
+        report("not_installed", { platform: "linux", id: "fedora", idLike: "", ostree: true })
+        check("Silverblue: no dnf command", banner.command, "")
+        check("...but what to install", banner.message.indexOf("CCID reader driver") > 0, true)
+        report("not_running", { platform: "macos", id: "", idLike: "" })
+        check("macOS: no Linux command or name", banner.command + (banner.message.indexOf("pcscd") < 0), "true")
+        report("not_installed", ubuntu)
+        fake.shellDevicesJson = JSON.stringify([{ serial: "S1", connected: true }])
+        check("a Shell is connected: no notice", banner.shown, false)
+        fake.shellDevicesJson = "[]"
+        fake.readerServiceJson = "{}"
+    }
+
     Loader {
         id: view
         anchors.fill: parent
@@ -221,6 +257,7 @@ Item {
             probe.assertThePageShowsOnlyItsOwnError()
             probe.assertAddAccountsSaysWhyHere()
             probe.assertIdentifyOpensClean()
+            probe.assertTheReaderServiceIsExplained()
             console.log("")
             console.log(probe.failures ? "RESULT: FAILURES" : "RESULT: ALL PASS")
             Qt.exit(probe.failures ? 1 : 0)
