@@ -393,7 +393,7 @@ Item {
             objectName: "readerServiceBanner"
             Layout.fillWidth: true; Layout.topMargin: Theme.spacing.small
             readonly property string command: ReaderService.commandFor(root.readerService)
-            shown: root.ready && ReaderService.shown(root.readerService)
+            shown: root.ready && root.shellDevices.length === 0 && ReaderService.shown(root.readerService)
             title: ReaderService.title(root.readerService)
             message: ReaderService.message(root.readerService)
             actions: [
