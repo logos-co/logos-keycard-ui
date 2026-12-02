@@ -139,6 +139,11 @@ bool KeycardUiBackend::refresh()
     setReadersJson(readers.value(QStringLiteral("ok")).toBool()
                        ? compact(readers.value(QStringLiteral("readers")).toArray())
                        : QStringLiteral("[]"));
+    // Older keycard_module versions don't say; then nothing is claimed about the service.
+    setReaderServiceJson(readers.contains(QStringLiteral("service"))
+                             ? compact(QJsonObject{{QStringLiteral("service"), readers.value(QStringLiteral("service"))},
+                                                   {QStringLiteral("os"), readers.value(QStringLiteral("os"))}})
+                             : QStringLiteral("{}"));
     const QJsonObject accounts = parseObject(modules().keycard_module.signer_accounts());
     setAccountsJson(ok(accounts, QStringLiteral("accounts"))
                         ? compact(accounts.value(QStringLiteral("accounts")))
