@@ -11,6 +11,10 @@ class KeycardUi
     PROP(QString cardsJson="[]" READONLY)
     // Every connected reader, empty or not: `[{ reader, card }]` (keycard_module.readers()).
     PROP(QString readersJson="[]" READONLY)
+    // Why there may be no reader: `{ service, os: { platform, id, idLike, ostree } }`, `service` being ok,
+    // not_installed or not_loadable (Linux: the host's pcsc-lite), not_running (no pcscd answers) or
+    // not_allowed (pcscd refuses Basecamp: not started from the active desktop session).
+    PROP(QString readerServiceJson="{}" READONLY)
     // The accounts offered to apps, public material only.
     PROP(QString accountsJson="[]" READONLY)
     PROP(QString cardGroupsJson="[]" READONLY)

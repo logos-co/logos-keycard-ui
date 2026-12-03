@@ -5,6 +5,7 @@ import Logos.Controls
 import Logos.Theme
 import "accountkit" as Accounts
 import "errors.js" as Errors
+import "readerservice.js" as ReaderService
 
 Item {
     id: root
@@ -105,6 +106,8 @@ Item {
     // card present (green) is reliable. keycard_module.readers() lists empty readers too, so the
     // empty case says which it is: a reader with no card in it, or no reader at all (warning).
     readonly property var readers: ready ? j(backend.readersJson, "[]") : []
+    // Why there may be no reader: the system's smart-card service, missing or not running.
+    readonly property var readerService: ready ? j(backend.readerServiceJson, "{}") : ({})
     readonly property string connLabel: !ready ? (startupStalled ? "Not responding" : "Starting")
         : cards.length > 0 ? "Card connected"
         : shellDevices.length > 0 ? "Shell connected"
@@ -384,6 +387,23 @@ Item {
                 text: "The Keycard service hasn't finished starting. This can happen after a restart. If it persists, fully quit and reopen Basecamp."
             }
             LogosButton { objectName: "startupRetry"; text: "Try again"; onClicked: { root.startupStalled = false; root.ready = root.backend !== null && logos.isViewModuleReady("keycard_ui") } }
+        }
+        LogosNotice {
+            id: readerServiceBanner
+            objectName: "readerServiceBanner"
+            Layout.fillWidth: true; Layout.topMargin: Theme.spacing.small
+            readonly property string command: ReaderService.commandFor(root.readerService)
+            shown: root.ready && root.shellDevices.length === 0 && ReaderService.shown(root.readerService)
+            title: ReaderService.title(root.readerService)
+            message: ReaderService.message(root.readerService)
+            actions: [
+                LogosCopyableText {
+                    objectName: "readerServiceCommand"
+                    visible: readerServiceBanner.command.length > 0
+                    text: readerServiceBanner.command
+                    feedbackText: "Command copied"
+                }
+            ]
         }
     }
     CardAdministration {
