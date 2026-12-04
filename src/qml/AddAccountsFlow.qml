@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import Logos.Controls
+import Logos.Layouts
 import Logos.Theme
 import "errors.js" as Errors
 
@@ -176,10 +177,10 @@ LogosDialog {
     }
 
     title: ""
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min((parent ? parent.width : 600) - 40, 480)
-    height: Math.min((parent ? parent.height : 640) - 40, 560)
+    // Placed in the view: centred, or a sheet across its bottom when the view is phone-wide. Its
+    // steps and footer have fixed heights (below), so the modal never changes size; in the dialog's
+    // body, which scrolls where the view is shorter, as a phone's with its keyboard up.
+    preferredWidth: 480
     closePolicy: flow.phase === "working" ? Popup.NoAutoClose : Popup.CloseOnEscape
     onOpened: {
         flow.step = 0; flow.from = 0; flow.rows = []; flow.selected = []; flow.names = ({})
@@ -200,18 +201,21 @@ LogosDialog {
     // If the active card is swapped while the dialog is open, drop the entered secret and any read page.
     onCardKeyChanged: if (flow.opened) { pinDots.clear(); pairField.text = ""; flow.clearRows() }
 
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         spacing: Theme.spacing.medium
 
-        // Title line: flow name left, wallet + connection right. Persists across every phase.
-        RowLayout {
+        // Title line: the flow name, and the wallet + connection beside it, or under it when narrow.
+        // Persists across every phase.
+        LogosItemLayout {
+            objectName: "addFlowTitleLine"
             Layout.fillWidth: true
             spacing: Theme.spacing.small
             LogosText { text: "Add accounts"; color: Theme.palette.text; font.weight: Theme.typography.weightBold; font.pixelSize: Theme.typography.subtitleText }
-            Item { Layout.fillWidth: true }
-            LogosText {
+            meta: LogosText {
                 Layout.alignment: Qt.AlignVCenter
-                Layout.maximumWidth: flow.width * 0.55
+                Layout.fillWidth: true
+                Layout.maximumWidth: Math.ceil(implicitWidth)
+                horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight; textFormat: Text.PlainText
                 text: flow.walletName + (flow.connection ? "  ·  " + flow.connLabel(flow.connection) : "")
                 color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText
@@ -220,9 +224,10 @@ LogosDialog {
 
         // One fixed-height body: every phase lives inside it so the modal never changes size.
         Item {
-            id: body
+            id: stepBody
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.preferredHeight: 441
 
             // Input phase — a centred step header, then the step's one concern.
             ColumnLayout {
@@ -374,12 +379,12 @@ LogosDialog {
                                         required property int index
                                         readonly property bool canToggle: !flow.working && !modelData.present && (flow.chosen(modelData.key) || flow.selected.length < 20)
                                         Layout.fillWidth: true
-                                        radius: 6
+                                        radius: Theme.spacing.radiusMedium
                                         // The dialog itself is backgroundSecondary, so each block uses a
                                         // darker inset fill + a border to read as its own card.
                                         color: modelData.present ? Theme.palette.backgroundMuted
                                                : rowHover.hovered ? Theme.palette.backgroundTertiary : Theme.palette.background
-                                        border.width: 1
+                                        border.width: Theme.size.borderWidth
                                         border.color: rowHover.hovered ? Theme.palette.border : Theme.palette.borderSubtle
                                         Behavior on color { ColorAnimation { duration: 120 } }
                                         opacity: modelData.present ? 0.6 : 1.0
@@ -409,14 +414,17 @@ LogosDialog {
                                 }
                             }
                         }
-                        RowLayout {
+                        // Previous, the page and how many are picked, Next; the count under the page when narrow.
+                        LogosItemLayout {
+                            objectName: "accountPager"
                             Layout.fillWidth: true
-                            LogosButton { objectName: "previousAccounts"; text: "Previous"; enabled: flow.canPreview && flow.from > 0; onClicked: flow.preview(Math.max(0, flow.from - flow.pageSize)) }
-                            LogosText { text: flow.pageSize > 1 ? (flow.from + "–" + (flow.from + flow.pageSize - 1)) : ("Index " + flow.from); color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
-                            Item { Layout.fillWidth: true }
-                            LogosText { visible: flow.selected.length > 0; text: flow.selected.length + " selected (up to 20)"; color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
-                            Item { Layout.fillWidth: true }
-                            LogosButton { objectName: "nextAccounts"; text: "Next"; enabled: flow.canPreview && flow.from < 2147483639; onClicked: flow.preview(flow.from + flow.pageSize) }
+                            spacing: Theme.spacing.small
+                            // The page is a short range: the count stays beside it while both fit.
+                            minimumContentWidth: pageRange.implicitWidth
+                            leading: LogosButton { objectName: "previousAccounts"; text: "Previous"; enabled: flow.canPreview && flow.from > 0; onClicked: flow.preview(Math.max(0, flow.from - flow.pageSize)) }
+                            LogosText { id: pageRange; text: flow.pageSize > 1 ? (flow.from + "–" + (flow.from + flow.pageSize - 1)) : ("Index " + flow.from); color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
+                            meta: LogosText { objectName: "selectedCount"; visible: flow.selected.length > 0; text: flow.selected.length + " selected (up to 20)"; color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
+                            trailing: LogosButton { objectName: "nextAccounts"; text: "Next"; enabled: flow.canPreview && flow.from < 2147483639; onClicked: flow.preview(flow.from + flow.pageSize) }
                         }
                     }
 
@@ -436,11 +444,11 @@ LogosDialog {
                                     required property var modelData
                                     required property int index
                                     Layout.fillWidth: true
-                                    radius: 6
+                                    radius: Theme.spacing.radiusMedium
                                     // The dialog itself is backgroundSecondary; a darker inset fill + a
                                     // border makes each named account read as its own separated block.
                                     color: Theme.palette.background
-                                    border.width: 1
+                                    border.width: Theme.size.borderWidth
                                     border.color: Theme.palette.borderSubtle
                                     implicitHeight: nameInner.implicitHeight + 2 * Theme.spacing.medium
                                     ColumnLayout {
@@ -471,7 +479,7 @@ LogosDialog {
                 // One reserved, fixed-height line for an error / note, so it never resizes the modal.
                 Item {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 20
+                    Layout.preferredHeight: Theme.spacing.xlarge
                     LogosText {
                         anchors.fill: parent
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignTop
@@ -503,13 +511,16 @@ LogosDialog {
             }
         }
 
-        // Footer — per phase / step, pinned to the bottom by the fixed-height body above.
+        // Footer — per phase / step, pinned to the bottom by the fixed-height body above; as tall
+        // while working, when it shows no button.
         RowLayout {
             Layout.fillWidth: true
+            Layout.minimumHeight: backButton.implicitHeight
             spacing: Theme.spacing.small
 
             // Left: Cancel on the first step, Back after.
             LogosButton {
+                id: backButton
                 objectName: "addFlowBack"
                 visible: flow.phase === "input"
                 text: flow.step === 0 ? "Cancel" : "Back"

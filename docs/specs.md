@@ -82,6 +82,12 @@ locked (so a locked wallet whose card was reset or lost can still be removed).
 - The backend forgets from each store that lists the wallet and stops at the first refusal, so a
   wallet is never left half-forgotten.
 
+## Removing an account
+
+An account row's **Remove** asks first, in a dialog that says what it does: the account is hidden
+from apps, including for other cards sharing the same recovery phrase, and nothing on the card
+changes. The button's tooltip only repeats it: a phone shows no tooltips.
+
 ## Adding accounts (guided flow)
 
 `AddAccountsFlow` is a one-step-per-screen dialog with a title line that keeps the wallet and

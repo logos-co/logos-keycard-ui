@@ -16,6 +16,9 @@ ColumnLayout {
     // Administration tab is showing, replacing the dialog's open/close lifecycle.
     property bool active: false
     property var backend
+    // Where the panel's dialogs place themselves (the app's view): centred there, or a sheet across
+    // its bottom when it is phone-wide. The panel itself until it is set.
+    property Item dialogHost: null
     // A card operation ended (done or refused): the card may have changed, so its state is read again.
     signal cardOperationFinished(string adminId)
     property var cards: []
@@ -249,11 +252,11 @@ ColumnLayout {
             visible: admin.usableCards.length === 0
             Layout.fillWidth: true; Layout.topMargin: Theme.spacing.xxlarge; Layout.alignment: Qt.AlignHCenter; spacing: Theme.spacing.small
             LogosText { Layout.alignment: Qt.AlignHCenter; horizontalAlignment: Text.AlignHCenter; font.pixelSize: Theme.typography.subtitleText; font.weight: Theme.typography.weightBold; color: Theme.palette.text; text: "No Keycard to administer" }
-            LogosText { Layout.alignment: Qt.AlignHCenter; Layout.maximumWidth: 420; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary; text: "To administer a card, connect it over USB in a card reader. A Keycard Shell is for signing only; move its card into a reader." }
+            LogosText { Layout.alignment: Qt.AlignHCenter; Layout.fillWidth: true; Layout.maximumWidth: 420; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary; text: "To administer a card, connect it over USB in a card reader. A Keycard Shell is for signing only; move its card into a reader." }
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter; spacing: Theme.spacing.tiny
                 LogosLink { text: "Get a reader"; href: "https://keycard.tech/products/keycard-reader-for-desktop"; onActivated: function(url) { emptyGetReaderCopy.copy(); Qt.openUrlExternally(url) } }
-                LogosCopyButton { id: emptyGetReaderCopy; value: "https://keycard.tech/products/keycard-reader-for-desktop"; feedbackText: "URL copied"; size: 24; iconSize: 14 }
+                LogosCopyButton { id: emptyGetReaderCopy; value: "https://keycard.tech/products/keycard-reader-for-desktop"; feedbackText: "URL copied"; size: Theme.size.controlXSmall; iconSize: Theme.size.iconXSmall }
             }
         }
         // Card name as the section title, above the details card (on the panel background).
@@ -274,7 +277,7 @@ ColumnLayout {
             Layout.preferredHeight: detailsCol.implicitHeight + 2 * Theme.spacing.small
             radius: Theme.spacing.radiusLarge
             color: Theme.palette.backgroundSecondary
-            border.width: 1; border.color: Theme.palette.borderSubtle
+            border.width: Theme.size.borderWidth; border.color: Theme.palette.borderSubtle
             ColumnLayout {
                 id: detailsCol
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing.small }
@@ -292,15 +295,15 @@ ColumnLayout {
                 }
                 RowLayout {
                     Layout.fillWidth: true; spacing: Theme.spacing.tiny
-                    LogosText { Layout.alignment: Qt.AlignVCenter; wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText; color: Theme.palette.textSecondary; text: admin.selected ? "Card fingerprint:  " + admin.shortHex(admin.selected.adminId.split(":").pop()) : "" }
-                    LogosCopyButton { Layout.alignment: Qt.AlignVCenter; visible: !!admin.selected; value: admin.selected ? admin.selected.adminId.split(":").pop() : ""; feedbackText: "Card fingerprint copied"; size: 18; iconSize: 12 }
+                    LogosText { Layout.alignment: Qt.AlignVCenter; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth); wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText; color: Theme.palette.textSecondary; text: admin.selected ? "Card fingerprint:  " + admin.shortHex(admin.selected.adminId.split(":").pop()) : "" }
+                    LogosCopyButton { Layout.alignment: Qt.AlignVCenter; visible: !!admin.selected; value: admin.selected ? admin.selected.adminId.split(":").pop() : ""; feedbackText: "Card fingerprint copied"; size: Theme.size.controlXSmall; iconSize: Theme.size.iconXSmall }
                     Item { Layout.fillWidth: true }
                 }
                 RowLayout {
                     Layout.fillWidth: true; spacing: Theme.spacing.tiny
                     visible: !!(admin.selected && admin.selected.keyUid)
-                    LogosText { Layout.alignment: Qt.AlignVCenter; wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText; color: Theme.palette.textSecondary; text: admin.selected && admin.selected.keyUid ? "Key id:  " + admin.shortHex(admin.selected.keyUid) : "" }
-                    LogosCopyButton { Layout.alignment: Qt.AlignVCenter; visible: !!(admin.selected && admin.selected.keyUid); value: admin.selected && admin.selected.keyUid ? admin.selected.keyUid : ""; feedbackText: "Key id copied"; size: 18; iconSize: 12 }
+                    LogosText { Layout.alignment: Qt.AlignVCenter; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth); wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText; color: Theme.palette.textSecondary; text: admin.selected && admin.selected.keyUid ? "Key id:  " + admin.shortHex(admin.selected.keyUid) : "" }
+                    LogosCopyButton { Layout.alignment: Qt.AlignVCenter; visible: !!(admin.selected && admin.selected.keyUid); value: admin.selected && admin.selected.keyUid ? admin.selected.keyUid : ""; feedbackText: "Key id copied"; size: Theme.size.controlXSmall; iconSize: Theme.size.iconXSmall }
                     Item { Layout.fillWidth: true }
                 }
                 LogosText { Layout.fillWidth: true; textFormat: Text.PlainText; color: Theme.palette.textSecondary; text: admin.selected ? "Version:  " + (admin.selected.initialized ? "Keycard " + admin.selected.version : "Not set up") : "" }
@@ -329,9 +332,12 @@ ColumnLayout {
                 required property var modelData
                 Layout.fillWidth: true; Layout.topMargin: Theme.spacing.small; spacing: Theme.spacing.small
                 visible: !!admin.selected && !admin.changed && admin.stateKnown
+                // Only its own text toggles the group: not the empty rest of the line.
                 LogosText {
+                    objectName: groupItem.modelData.advanced ? "adminAdvancedToggle" : ""
                     visible: !!groupItem.modelData.advanced
                     Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
                     text: (admin.advancedOpen ? "▾  " : "▸  ") + groupItem.modelData.name
                     font.pixelSize: Theme.typography.secondaryText
                     color: Theme.palette.textSecondary
@@ -359,6 +365,7 @@ ColumnLayout {
         CardFlow {
             id: cardFlow
             objectName: "cardFlowDialog"
+            parent: admin.dialogHost || admin
             backend: admin.backend
             onFinished: function (ok) {
                 var was = admin.action
@@ -379,31 +386,25 @@ ColumnLayout {
                 }
             }
         }
-        // Card details and authenticity: read-only answers, no form. Held by a zero-size item so no
-        // layout manages the dialog's position and size.
-        Item {
-        Layout.preferredWidth: 0; Layout.preferredHeight: 0
+        // Card details and authenticity: read-only answers, no form.
         LogosDialog {
             id: detailsDialog
             objectName: "adminDetailsDialog"
             title: admin.infoTitle !== "" ? admin.infoTitle : "Card details"
-            parent: Overlay.overlay
-            x: parent ? Math.round((parent.width - width) / 2) : 0
-            y: parent ? Math.round((parent.height - height) / 2) : 0
-            width: Math.min((parent ? parent.width : 600) - 40, 560)
+            parent: admin.dialogHost || admin
+            preferredWidth: 560
             closePolicy: admin.busy ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
             onClosed: if (!admin.busy) { admin.infoTitle = ""; admin.message = "" }
-            contentItem: ColumnLayout {
+            body: ColumnLayout {
                 spacing: Theme.spacing.small
                 LogosText { objectName: "adminBusy"; visible: admin.busy; text: "Working with the card…"; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary }
                 LogosText { objectName: "adminResult"; visible: !!admin.message && !admin.busy; text: admin.message; textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: admin.failed ? Theme.palette.error : Theme.palette.text }
-                RowLayout {
+                LogosButtonRow {
                     Layout.fillWidth: true
-                    Item { Layout.fillWidth: true }
-                    LogosButton { objectName: "adminClose"; text: admin.busy ? "Working…" : "Close"; enabled: !admin.busy; onClicked: detailsDialog.close() }
+                    stackOnPhone: false
+                    rightActions: [ LogosButton { objectName: "adminClose"; text: admin.busy ? "Working…" : "Close"; enabled: !admin.busy; onClicked: detailsDialog.close() } ]
                 }
             }
-        }
         }
         }
     }

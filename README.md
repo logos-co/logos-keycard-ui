@@ -89,8 +89,10 @@ pinned `keycard_module` 0.2.0 refuses it, so that test fails until `flake.lock` 
 that admits `keycard_ui_backend`; until then, run the tests against such a `keycard_module` with
 `--override-input keycard_module <its flake>`.
 
-Dev runs name `keystore_module` themselves (see `flake.nix`) until `signer_manager_module`'s flake
-exports its config.
+`tests/upstream-blocked.mjs` runs only with `KEYCARD_UPSTREAM_TESTS=1`: it fails until
+logos-account-kit's `WalletCard` lets a device strip's action move under its text at a phone's
+width (then `scripts/vendor.sh` from the kit, here). Dev runs name `keystore_module` themselves (see
+`flake.nix`) until `signer_manager_module`'s flake exports its config.
 
 Licensed under MIT or Apache-2.0.
 

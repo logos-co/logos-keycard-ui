@@ -28,9 +28,12 @@ FocusScope {
     signal entered(string value)
     signal edited()
 
-    implicitWidth: dots.implicitWidth
-    // 44: the touch-target height (no design-system token for it yet).
-    implicitHeight: Math.max(dots.implicitHeight, 44)
+    // The dots close up to fit a narrower width (a 12-digit PUK on a phone), down to a small gap.
+    readonly property int dot: Theme.size.iconSmall
+    readonly property real gap: root.count < 2 ? 0
+        : Math.max(Theme.spacing.tiny, Math.min(Theme.spacing.large, (root.width - root.count * root.dot) / (root.count - 1)))
+    implicitWidth: root.count * root.dot + Math.max(0, root.count - 1) * Theme.spacing.large
+    implicitHeight: Math.max(dots.implicitHeight, Theme.size.touchTarget)
 
     function clear() { input.text = "" }
     // Put back a value already entered (Back to a filled step) without firing `entered`.
@@ -46,14 +49,14 @@ FocusScope {
     Row {
         id: dots
         anchors.centerIn: parent
-        spacing: 16
+        spacing: root.gap
         Repeater {
             model: root.count
             delegate: Rectangle {
                 required property int index
                 readonly property bool filled: index < input.text.length
                 readonly property bool current: index === input.text.length && input.activeFocus && !root.busy
-                width: 16; height: 16; radius: 8
+                width: root.dot; height: root.dot; radius: root.dot / 2
                 border.width: 1.5
                 color: filled && !root.error ? Theme.palette.text : "transparent"
                 border.color: root.error ? Theme.palette.error
