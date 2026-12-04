@@ -6,12 +6,13 @@
 #include <QTimer>
 
 #include "rep_keycard_ui_source.h"
-#include "logos_ui_plugin_context.h"
+#include "logos_module_context.h"
 
 // The Keycard's app backend: every call to keycard_module is made here, over the generated typed
-// client. An export runs once the PIN is checked, so it is polled.
+// client. An export runs once the PIN is checked, so it is polled. It runs as the core module
+// keycard_ui_backend, so the modules it calls see that name as their caller.
 class KeycardUiBackend : public KeycardUiSimpleSource,
-                         public LogosUiPluginContext
+                         public LogosModuleContext
 {
 public:
     bool refresh() override;

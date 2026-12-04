@@ -597,10 +597,15 @@ Item {
     LogosDialog {
         id: identifySheet; objectName: "identifyWalletDialog"; title: "Identify wallet"
         anchors.centerIn: parent; width: Math.min(parent.width - 40, 540)
-        closePolicy: root.working ? Popup.NoAutoClose : Popup.CloseOnEscape
+        closePolicy: identifying ? Popup.NoAutoClose : Popup.CloseOnEscape
         // The export state is shared with Add accounts and outlives it: show it only once this
         // dialog has asked, so an earlier failure is never shown here as this one's.
         property bool asked: false
+        // From the click until identifyWallet() answers. The backend's state reaches the view after
+        // its call has run, so without this a second click sends a second identify, whose refusal
+        // ("already in progress") hid the first one's progress.
+        property bool calling: false
+        readonly property bool identifying: calling || root.working
         onOpened: { asked = false; identifyError.clear() }
         onClosed: { asked = false; identifyError.clear() }
         contentItem: ColumnLayout {
@@ -619,15 +624,15 @@ Item {
                 }
             }
             RowLayout {
-                LogosButton { text: "Close"; enabled: !root.working; onClicked: identifySheet.close() }
+                LogosButton { text: "Close"; enabled: !identifySheet.identifying; onClicked: identifySheet.close() }
                 Item { Layout.fillWidth: true }
                 LogosButton {
-                    objectName: "identifyWalletButton"; text: "Identify wallet"; enabled: root.connected && !root.working
+                    objectName: "identifyWalletButton"; text: "Identify wallet"; enabled: root.connected && !identifySheet.identifying
                     onClicked: {
-                        identifyError.clear(); identifySheet.asked = true
+                        identifyError.clear(); identifySheet.asked = true; identifySheet.calling = true
                         logos.watch(root.backend.identifyWallet(root.connection.serial),
-                                    function(ok) { if (!ok) { identifySheet.asked = false; identifyError.take(root.backend, "The Shell did not identify the wallet.") } },
-                                    function() { identifySheet.asked = false; identifyError.lost() })
+                                    function(ok) { identifySheet.calling = false; if (!ok) { identifySheet.asked = false; identifyError.take(root.backend, "The Shell did not identify the wallet.") } },
+                                    function() { identifySheet.calling = false; identifySheet.asked = false; identifyError.lost() })
                     }
                 }
             }
