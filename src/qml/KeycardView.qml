@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import Logos.Controls
+import Logos.Layouts
 import Logos.Theme
 import "accountkit" as Accounts
 import "errors.js" as Errors
@@ -26,11 +27,6 @@ Item {
         target: logos
         function onViewModuleReadyChanged(name, isReady) {
             if (name === "keycard_ui") { root.ready = isReady && root.backend !== null; if (root.ready) root.startupStalled = false }
-        }
-        // Opened to manage accounts: being here answers it, and `handoff` keeps the person here.
-        function onIntentRequested(requestId, intent, params, requesterName) {
-            if (intent !== "evm.accounts.manage") return
-            logos.respond(requestId, true, ({}), "")
         }
     }
     function j(t, fb) { try { return JSON.parse(t || fb) } catch(e) { return JSON.parse(fb) } }
@@ -142,10 +138,9 @@ Item {
 
     function cardId(c) { return c.secureChannel === 2 ? "identity:" + c.identity : "instance:" + c.instanceUid }
     function shortId(id) { var s = (id || "").split(":").pop(); return s.length > 16 ? s.slice(0,8) + "…" + s.slice(-8) : s }
-    // A wallet's accounts are sealed until the person unlocks it there.
-    function unlockInSigner() {
-        logos.request("wallets.unlock", ({}), function (res) { if (res.ok) root.backend.refresh() })
-    }
+    // A wallet's accounts are sealed until the person unlocks it there. The backend asks for
+    // wallets.unlock through intents_module, and reads the wallets again once it is met.
+    function unlockInSigner() { root.backend.askUnlock() }
     function groupName(g) {
         if (!g) return "Keycard"
         if (g.id.indexOf("seed:") === 0)
@@ -332,7 +327,7 @@ Item {
     // action succeeds. Each dialog reads it as its own call answers and shows it itself
     // (SheetError), so the page line shows only what the page did: never while a dialog is up or
     // the Administration tab is open, and never an error already on screen before that.
-    readonly property var sheets: [addSheet, identifySheet, renameWalletSheet, renameAccountSheet, trustSheet, forgetSheet]
+    readonly property var sheets: [addSheet, identifySheet, renameWalletSheet, renameAccountSheet, removeAccountSheet, trustSheet, forgetSheet]
     readonly property bool sheetUp: areaTabs.currentIndex !== 0 || sheets.some(function (s) { return s && s.visible })
     property string errorSeen: ""
     onSheetUpChanged: root.errorSeen = root.ready ? root.backend.lastError : ""
@@ -347,46 +342,48 @@ Item {
 
     ColumnLayout {
         id: appHeader
-        anchors { top: parent.top; left: parent.left; right: parent.right; margins: Theme.spacing.medium }
+        anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: Theme.spacing.medium
+                  leftMargin: Theme.pageMargin(root.width); rightMargin: Theme.pageMargin(root.width) }
         spacing: Theme.spacing.small
-        RowLayout {
+        // Title, (i) and subtitle; the connection chips beside them, or under them when narrow.
+        LogosItemLayout {
+            objectName: "keycardHeader"
             Layout.fillWidth: true
             ColumnLayout {
                 spacing: 0
                 RowLayout {
                     spacing: Theme.spacing.tiny
-                    LogosText { text: "Keycard"; color: Theme.palette.text; font.pixelSize: 28; font.weight: Theme.typography.weightBold }
+                    LogosText { text: "Keycard"; color: Theme.palette.text; font.pixelSize: Theme.typography.titleText; font.weight: Theme.typography.weightBold }
                     LogosInfoButton { objectName: "keycardWalletInfo"; title: "One wallet per seed"; Accessible.name: "Help: One wallet per seed"; text: "Wallets are identified by a hash of the full master public key. Cards holding the same seed share one wallet, across readers and USB Shells. A different recovery passphrase creates a different wallet. A Shell shows on a wallet once it has verified that wallet's seed, or when it was used with that wallet before. Until you approve an Identify request on the Shell screen, it also shows as a notification and a yellow header chip. Identify confirms the master public key on the device; the card then folds into its wallet (keeping saved account names), or opens as a new unknown wallet. That identification is reused for signing until the Shell disconnects or the app restarts. Every returned signature is checked against the selected account; a different seed is rejected. Names are saved on this computer." }
+                    Item { Layout.fillWidth: true }
                 }
-                LogosText { text: "Wallets and card administration"; color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
+                LogosText { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Wallets and card administration"; color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
             }
-            Item { Layout.fillWidth: true }
-            RowLayout {
-                spacing: Theme.spacing.tiny
-                // One chip per live transport, so a Shell and a reader connected at once read as two
-                // green states instead of one that hides the other. Falls back to a single status
-                // chip while starting, or when nothing is connected.
-                LogosBadge { objectName: "connectionStatus"; visible: !root.ready || (root.cards.length === 0 && root.shellDevices.length === 0); text: root.connLabel; color: root.connColor }
-                LogosBadge { objectName: "connectionStatusReader"; visible: root.ready && root.cards.length > 0; text: "Card via reader"; color: Theme.palette.success }
+            // One chip per live transport, so a Shell and a reader connected at once read as two
+            // green states instead of one that hides the other. Falls back to a single status
+            // chip while starting, or when nothing is connected.
+            meta: [
+                LogosBadge { objectName: "connectionStatus"; visible: !root.ready || (root.cards.length === 0 && root.shellDevices.length === 0); text: root.connLabel; color: root.connColor },
+                LogosBadge { objectName: "connectionStatusReader"; visible: root.ready && root.cards.length > 0; text: "Card via reader"; color: Theme.palette.success },
                 // Yellow while the Shell's card is not identified yet (we cannot see its seed until the
                 // person approves an Identify request on the device); green once identified.
                 LogosBadge { objectName: "connectionStatusShell"; visible: root.ready && root.shellDevices.length > 0; text: "Shell via USB"; color: root.anyShellUnidentified ? Theme.palette.warning : Theme.palette.success }
-            }
+            ]
         }
         LogosTabBar {
             id: areaTabs; objectName: "areaTabs"; Layout.fillWidth: true
             LogosTabButton { objectName: "areaWallets"; text: "Wallets"; font.pixelSize: Theme.typography.secondaryText }
             LogosTabButton { objectName: "areaAdministration"; text: "Administration"; enabled: root.ready; font.pixelSize: Theme.typography.secondaryText }
         }
-        RowLayout {
+        LogosNotice {
             objectName: "startupStalledBanner"
-            visible: root.startupStalled && !root.ready
-            Layout.fillWidth: true; Layout.topMargin: Theme.spacing.small; spacing: Theme.spacing.small
-            LogosText {
-                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.palette.warning
-                text: "The Keycard service hasn't finished starting. This can happen after a restart. If it persists, fully quit and reopen Basecamp."
-            }
-            LogosButton { objectName: "startupRetry"; text: "Try again"; onClicked: { root.startupStalled = false; root.ready = root.backend !== null && logos.isViewModuleReady("keycard_ui") } }
+            shown: root.startupStalled && !root.ready
+            Layout.fillWidth: true; Layout.topMargin: Theme.spacing.small
+            severity: LogosNotice.Warning
+            message: "The Keycard service hasn't finished starting. This can happen after a restart. If it persists, fully quit and reopen Basecamp."
+            actions: [
+                LogosButton { objectName: "startupRetry"; text: "Try again"; onClicked: { root.startupStalled = false; root.ready = root.backend !== null && logos.isViewModuleReady("keycard_ui") } }
+            ]
         }
         LogosNotice {
             id: readerServiceBanner
@@ -408,16 +405,17 @@ Item {
     }
     CardAdministration {
         id: adminSheet; backend: root.backend; cards: root.cards; cardGroups: root.cardGroups; cardStateCache: root.cardStateCache
+        dialogHost: root
         onCardOperationFinished: function (adminId) { root.rereadCard(adminId) }
         active: areaTabs.currentIndex === 1; visible: areaTabs.currentIndex === 1
         anchors { top: appHeader.bottom; left: parent.left; right: parent.right; bottom: parent.bottom
-                  leftMargin: Theme.spacing.medium; rightMargin: Theme.spacing.medium; bottomMargin: Theme.spacing.medium; topMargin: Theme.spacing.large }
+                  leftMargin: Theme.pageMargin(root.width); rightMargin: Theme.pageMargin(root.width); bottomMargin: Theme.spacing.medium; topMargin: Theme.spacing.large }
     }
     LogosScrollView {
         id: scroll
         visible: areaTabs.currentIndex === 0
         anchors { top: appHeader.bottom; left: parent.left; right: parent.right; bottom: parent.bottom
-                  leftMargin: Theme.spacing.medium; rightMargin: Theme.spacing.medium; bottomMargin: Theme.spacing.medium; topMargin: Theme.spacing.large }
+                  leftMargin: Theme.pageMargin(root.width); rightMargin: Theme.pageMargin(root.width); bottomMargin: Theme.spacing.medium; topMargin: Theme.spacing.large }
         contentWidth: availableWidth
         ColumnLayout {
             width: Math.min(scroll.availableWidth, 560)
@@ -427,11 +425,11 @@ Item {
                 visible: root.nothingToShow
                 Layout.fillWidth: true; Layout.topMargin: Theme.spacing.xxlarge; Layout.alignment: Qt.AlignHCenter; spacing: Theme.spacing.small
                 LogosText { Layout.alignment: Qt.AlignHCenter; horizontalAlignment: Text.AlignHCenter; font.pixelSize: Theme.typography.subtitleText; font.weight: Theme.typography.weightBold; color: Theme.palette.text; text: "No Keycard wallets added" }
-                LogosText { Layout.alignment: Qt.AlignHCenter; Layout.maximumWidth: 420; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary; text: "Connect a Keycard reader or a Keycard Shell over USB to add your first wallet. Your keys stay on the card." }
+                LogosText { Layout.alignment: Qt.AlignHCenter; Layout.fillWidth: true; Layout.maximumWidth: 420; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary; text: "Connect a Keycard reader or a Keycard Shell over USB to add your first wallet. Your keys stay on the card." }
                 RowLayout {
                     Layout.alignment: Qt.AlignHCenter; spacing: Theme.spacing.tiny
                     LogosLink { text: "Get a Keycard"; href: "https://keycard.tech/"; onActivated: function(url) { getKeycardCopy.copy(); Qt.openUrlExternally(url) } }
-                    LogosCopyButton { id: getKeycardCopy; value: "https://keycard.tech/"; feedbackText: "URL copied"; size: 24; iconSize: 14 }
+                    LogosCopyButton { id: getKeycardCopy; value: "https://keycard.tech/"; feedbackText: "URL copied"; size: Theme.size.controlXSmall; iconSize: Theme.size.iconXSmall }
                 }
             }
             LogosButton { objectName: "reviewUnverified"; visible: root.unsigned.length > 0; text: "Review unverified Keycard…"; onClicked: trustSheet.open() }
@@ -443,64 +441,38 @@ Item {
             Repeater {
                 objectName: "shellIdentifyRepeater"
                 model: root.pendingShells
-                delegate: Rectangle {
+                delegate: LogosNotice {
                     id: shellNote
                     required property var modelData
                     // Held from the moment Identify is pressed until the job ends, so the card keeps
                     // its working state across the Shell's several approvals instead of resetting
                     // after the first one.
                     readonly property bool submitting: root.identifyingSerial === shellNote.modelData.serial
+                    objectName: "shellIdentifyNotice"
                     Layout.fillWidth: true
-                    radius: 10
-                    color: Qt.rgba(Theme.palette.warning.r, Theme.palette.warning.g, Theme.palette.warning.b, 0.08)
-                    border.width: 1
-                    border.color: Qt.rgba(Theme.palette.warning.r, Theme.palette.warning.g, Theme.palette.warning.b, 0.45)
-                    implicitHeight: noteCol.implicitHeight + 2 * Theme.spacing.medium
-                    RowLayout {
-                        id: noteRow
-                        anchors.fill: parent; anchors.margins: Theme.spacing.medium
-                        spacing: Theme.spacing.small
-                        Rectangle { Layout.alignment: Qt.AlignTop; Layout.topMargin: 5; implicitWidth: 8; implicitHeight: 8; radius: 4; color: Theme.palette.warning }
-                        ColumnLayout {
-                            id: noteCol
-                            Layout.fillWidth: true
-                            spacing: Theme.spacing.tiny
-                            RowLayout {
-                                spacing: Theme.spacing.tiny
-                                LogosText { text: "Shell connected"; font.weight: Theme.typography.weightBold; color: Theme.palette.text }
-                                LogosText { text: "· " + root.shortId(shellNote.modelData.serial); color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
-                            }
-                            LogosText {
-                                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary
-                                font.pixelSize: Theme.typography.secondaryText
-                                text: shellNote.submitting
-                                    ? "Keep approving on your Shell screen until it stops asking. It confirms the wallet key, then checks each saved account, so it may ask several times."
-                                    : "The card inside can be identified only after you approve on the Shell screen. The Shell asks for the wallet key and then checks each saved account, so expect more than one approval. Send it with Identify."
-                            }
-                            RowLayout {
-                                Layout.topMargin: Theme.spacing.tiny
-                                spacing: Theme.spacing.small
-                                LogosButton {
-                                    objectName: "shellIdentifyButton"
-                                    text: shellNote.submitting ? "Approve on Shell…" : "Identify"
-                                    variant: LogosButton.Variant.Primary
-                                    enabled: !shellNote.submitting && !root.working
-                                    onClicked: {
-                                        root.identifyingSerial = shellNote.modelData.serial
-                                        root.pageAction()
-                                        logos.watch(root.backend.identifyWallet(shellNote.modelData.serial),
-                                                    function(ok) { if (!ok) root.identifyingSerial = "" },
-                                                    function() { root.identifyingSerial = "" })
-                                    }
-                                }
-                                LogosButton {
-                                    objectName: "shellIdentifyDismiss"
-                                    text: "Dismiss"; enabled: !shellNote.submitting && !root.working
-                                    onClicked: { var dd = root.dismissedShells; dd[shellNote.modelData.serial] = true; root.dismissedShells = dd }
-                                }
+                    severity: LogosNotice.Warning
+                    title: "Shell connected · " + root.shortId(shellNote.modelData.serial)
+                    message: shellNote.submitting
+                        ? "Keep approving on your Shell screen until it stops asking. It confirms the wallet key, then checks each saved account, so it may ask several times."
+                        : "The card inside can be identified only after you approve on the Shell screen. The Shell asks for the wallet key and then checks each saved account, so expect more than one approval. Send it with Identify."
+                    // Dismissed with its ✕, until that Shell is connected again.
+                    closable: !shellNote.submitting && !root.working
+                    onDismissed: { var dd = root.dismissedShells; dd[shellNote.modelData.serial] = true; root.dismissedShells = dd }
+                    actions: [
+                        LogosButton {
+                            objectName: "shellIdentifyButton"
+                            text: shellNote.submitting ? "Approve on Shell…" : "Identify"
+                            variant: LogosButton.Variant.Primary
+                            enabled: !shellNote.submitting && !root.working
+                            onClicked: {
+                                root.identifyingSerial = shellNote.modelData.serial
+                                root.pageAction()
+                                logos.watch(root.backend.identifyWallet(shellNote.modelData.serial),
+                                            function(ok) { if (!ok) root.identifyingSerial = "" },
+                                            function() { root.identifyingSerial = "" })
                             }
                         }
-                    }
+                    ]
                 }
             }
             // A keyless card (no keys loaded) connected RIGHT NOW: kept apart so a device is not read
@@ -562,12 +534,14 @@ Item {
                         else if (id === "identify") { root.selectWallet(group.g); identifySheet.open() }
                     }
                     onAccountAction: function (id, entry) {
-                        if (id === "remove") { root.pageAction(); logos.watch(root.backend.removeWalletAccount(group.g.id, entry.id), function(ok) {}, function() {}); return }
-                        renameAccountSheet.walletId = group.g.id
-                        renameAccountSheet.accountId = entry.id
-                        renameAccountSheet.accountLabel = entry.ownLabel
-                        renameAccountSheet.accountDetails = entry.address || entry.firstAddress || entry.path || entry.id
-                        renameAccountSheet.open()
+                        // Remove says what it does before it does it: the row's tip says so only on hover.
+                        var sheet = id === "remove" ? removeAccountSheet : renameAccountSheet
+                        sheet.walletId = group.g.id
+                        sheet.accountId = entry.id
+                        sheet.accountDetails = entry.address || entry.firstAddress || entry.path || entry.id
+                        if (id === "remove") removeAccountSheet.accountTitle = entry.label || ""
+                        else renameAccountSheet.accountLabel = entry.ownLabel
+                        sheet.open()
                     }
                 }
             }
@@ -594,16 +568,19 @@ Item {
         exporting: root.exporting
         onCardRefused: if (root.card && root.card.adminId) root.rereadCard(root.card.adminId)
     }
+    // The dialogs place themselves in the view: centred, or a sheet across its bottom when the
+    // view is phone-wide.
     LogosDialog {
         id: identifySheet; objectName: "identifyWalletDialog"; title: "Identify wallet"
-        anchors.centerIn: parent; width: Math.min(parent.width - 40, 540)
+        preferredWidth: 540
         closePolicy: root.working ? Popup.NoAutoClose : Popup.CloseOnEscape
         // The export state is shared with Add accounts and outlives it: show it only once this
         // dialog has asked, so an earlier failure is never shown here as this one's.
         property bool asked: false
         onOpened: { asked = false; identifyError.clear() }
         onClosed: { asked = false; identifyError.clear() }
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
+            spacing: Theme.spacing.small
             LogosText { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Unlock the wallet on the Shell. Confirm the master public-key request and the saved account checks on its screen. Matching accounts will join the same wallet as your readers and other Shells, keeping their names." }
             LogosText { objectName: "identifyWalletState"; visible: text !== ""; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText
                         text: !identifySheet.asked ? "" : root.working ? "Confirm the public-key requests on your Shell…" : root.exporting.state === "done" ? "Wallet identified. Matching accounts are now grouped together." : "" }
@@ -618,53 +595,60 @@ Item {
                     }
                 }
             }
-            RowLayout {
-                LogosButton { text: "Close"; enabled: !root.working; onClicked: identifySheet.close() }
-                Item { Layout.fillWidth: true }
-                LogosButton {
-                    objectName: "identifyWalletButton"; text: "Identify wallet"; enabled: root.connected && !root.working
-                    onClicked: {
-                        identifyError.clear(); identifySheet.asked = true
-                        logos.watch(root.backend.identifyWallet(root.connection.serial),
-                                    function(ok) { if (!ok) { identifySheet.asked = false; identifyError.take(root.backend, "The Shell did not identify the wallet.") } },
-                                    function() { identifySheet.asked = false; identifyError.lost() })
+            LogosButtonRow {
+                Layout.fillWidth: true
+                stackOnPhone: false
+                leftActions: [ LogosButton { text: "Close"; enabled: !root.working; onClicked: identifySheet.close() } ]
+                rightActions: [
+                    LogosButton {
+                        objectName: "identifyWalletButton"; text: "Identify wallet"; enabled: root.connected && !root.working
+                        onClicked: {
+                            identifyError.clear(); identifySheet.asked = true
+                            logos.watch(root.backend.identifyWallet(root.connection.serial),
+                                        function(ok) { if (!ok) { identifySheet.asked = false; identifyError.take(root.backend, "The Shell did not identify the wallet.") } },
+                                        function() { identifySheet.asked = false; identifyError.lost() })
+                        }
                     }
-                }
+                ]
             }
         }
     }
     LogosDialog {
         id: renameWalletSheet; objectName: "renameWalletDialog"; title: "Rename wallet"
-        anchors.centerIn: parent; width: Math.min(parent.width - 40, 520)
+        preferredWidth: 520
         property bool saving: false
         closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
         onOpened: { walletName.text = root.wallet ? root.wallet.name || "" : ""; renameWalletError.clear(); saving = false; walletName.forceActiveFocus() }
         onClosed: renameWalletError.clear()
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
+            spacing: Theme.spacing.small
             LogosTextField { id: walletName; objectName: "walletName"; Layout.fillWidth: true; placeholderText: "Wallet name"; textInput.maximumLength: 80; enabled: !renameWalletSheet.saving }
             LogosText { text: "Every app shows this name, the Signer app included. Cards and Shells holding this seed share it."; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary }
             SheetError { id: renameWalletError; objectName: "renameWalletError" }
-            RowLayout {
-                LogosButton { text: "Cancel"; enabled: !renameWalletSheet.saving; onClicked: renameWalletSheet.close() }
-                Item { Layout.fillWidth: true }
-                LogosButton {
-                    objectName: "saveWalletName"; text: "Save name"; enabled: !renameWalletSheet.saving
-                    onClicked: {
-                        renameWalletSheet.saving = true
-                        renameWalletError.clear()
-                        logos.watch(root.backend.renameCard(root.selectedWalletId, walletName.text), function(ok) {
-                            renameWalletSheet.saving = false
-                            if (ok) renameWalletSheet.close()
-                            else renameWalletError.take(root.backend, "The name was not saved.")
-                        }, function() { renameWalletSheet.saving = false; renameWalletError.lost() })
+            LogosButtonRow {
+                Layout.fillWidth: true
+                stackOnPhone: false
+                leftActions: [ LogosButton { text: "Cancel"; enabled: !renameWalletSheet.saving; onClicked: renameWalletSheet.close() } ]
+                rightActions: [
+                    LogosButton {
+                        objectName: "saveWalletName"; text: "Save name"; enabled: !renameWalletSheet.saving
+                        onClicked: {
+                            renameWalletSheet.saving = true
+                            renameWalletError.clear()
+                            logos.watch(root.backend.renameCard(root.selectedWalletId, walletName.text), function(ok) {
+                                renameWalletSheet.saving = false
+                                if (ok) renameWalletSheet.close()
+                                else renameWalletError.take(root.backend, "The name was not saved.")
+                            }, function() { renameWalletSheet.saving = false; renameWalletError.lost() })
+                        }
                     }
-                }
+                ]
             }
         }
     }
     LogosDialog {
         id: renameAccountSheet; objectName: "renameAccountDialog"; title: "Rename account"
-        anchors.centerIn: parent; width: Math.min(parent.width - 40, 520)
+        preferredWidth: 520
         property string walletId: ""
         property string accountId: ""
         property string accountLabel: ""
@@ -673,26 +657,68 @@ Item {
         closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
         onOpened: { accountName.text = accountLabel; renameAccountError.clear(); saving = false; accountName.forceActiveFocus() }
         onClosed: renameAccountError.clear()
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
+            spacing: Theme.spacing.small
             LogosText { text: renameAccountSheet.accountDetails; textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
             LogosTextField { id: accountName; objectName: "accountName"; Layout.fillWidth: true; placeholderText: "Account name"; textInput.maximumLength: 80; enabled: !renameAccountSheet.saving }
             LogosText { text: "This name is saved locally and shown to apps. Leave it blank to use the default label."; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary }
             SheetError { id: renameAccountError; objectName: "renameAccountError" }
-            RowLayout {
-                LogosButton { text: "Cancel"; enabled: !renameAccountSheet.saving; onClicked: renameAccountSheet.close() }
-                Item { Layout.fillWidth: true }
-                LogosButton {
-                    objectName: "saveAccountName"; text: "Save name"; enabled: !renameAccountSheet.saving
-                    onClicked: {
-                        renameAccountSheet.saving = true
-                        renameAccountError.clear()
-                        logos.watch(root.backend.renameAccount(renameAccountSheet.walletId, renameAccountSheet.accountId, accountName.text), function(ok) {
-                            renameAccountSheet.saving = false
-                            if (ok) renameAccountSheet.close()
-                            else renameAccountError.take(root.backend, "The name was not saved.")
-                        }, function() { renameAccountSheet.saving = false; renameAccountError.lost() })
+            LogosButtonRow {
+                Layout.fillWidth: true
+                stackOnPhone: false
+                leftActions: [ LogosButton { text: "Cancel"; enabled: !renameAccountSheet.saving; onClicked: renameAccountSheet.close() } ]
+                rightActions: [
+                    LogosButton {
+                        objectName: "saveAccountName"; text: "Save name"; enabled: !renameAccountSheet.saving
+                        onClicked: {
+                            renameAccountSheet.saving = true
+                            renameAccountError.clear()
+                            logos.watch(root.backend.renameAccount(renameAccountSheet.walletId, renameAccountSheet.accountId, accountName.text), function(ok) {
+                                renameAccountSheet.saving = false
+                                if (ok) renameAccountSheet.close()
+                                else renameAccountError.take(root.backend, "The name was not saved.")
+                            }, function() { renameAccountSheet.saving = false; renameAccountError.lost() })
+                        }
                     }
-                }
+                ]
+            }
+        }
+    }
+    LogosDialog {
+        id: removeAccountSheet; objectName: "removeAccountDialog"; title: "Remove account?"
+        preferredWidth: 520
+        property string walletId: ""
+        property string accountId: ""
+        property string accountTitle: ""
+        property string accountDetails: ""
+        property bool working: false
+        closePolicy: working ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
+        onOpened: { working = false; removeAccountError.clear() }
+        onClosed: removeAccountError.clear()
+        body: ColumnLayout {
+            spacing: Theme.spacing.small
+            LogosText { visible: text !== ""; text: removeAccountSheet.accountTitle; textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.WordWrap; font.bold: true }
+            LogosText { text: removeAccountSheet.accountDetails; textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
+            LogosText { objectName: "removeAccountWhat"; text: "Hides it from apps, including for other cards sharing the same recovery phrase. Nothing on the card changes."; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary }
+            SheetError { id: removeAccountError; objectName: "removeAccountError" }
+            LogosButtonRow {
+                Layout.fillWidth: true
+                stackOnPhone: false
+                leftActions: [ LogosButton { objectName: "cancelRemoveAccount"; text: "Cancel"; enabled: !removeAccountSheet.working; onClicked: removeAccountSheet.close() } ]
+                rightActions: [
+                    LogosButton {
+                        objectName: "confirmRemoveAccount"; text: removeAccountSheet.working ? "Removing…" : "Remove"; enabled: !removeAccountSheet.working
+                        onClicked: {
+                            removeAccountSheet.working = true
+                            removeAccountError.clear()
+                            logos.watch(root.backend.removeWalletAccount(removeAccountSheet.walletId, removeAccountSheet.accountId), function(ok) {
+                                removeAccountSheet.working = false
+                                if (ok) removeAccountSheet.close()
+                                else removeAccountError.take(root.backend, "The account was not removed.")
+                            }, function() { removeAccountSheet.working = false; removeAccountError.lost() })
+                        }
+                    }
+                ]
             }
         }
     }
@@ -703,58 +729,49 @@ Item {
     }
     LogosDialog {
         id: trustSheet; objectName: "trustDialog"; title: "Review Keycard identity"
-        anchors.centerIn: parent; width: Math.min(parent.width-40, 680)
+        preferredWidth: 680
         onOpened: { ownCard.checked = false; trustError.clear() }
         onClosed: trustError.clear()
-        contentItem: ColumnLayout {
-            Rectangle {
+        body: ColumnLayout {
+            spacing: Theme.spacing.small
+            LogosNotice {
                 objectName: "untrustedPanel"
+                shown: root.unsigned.length > 0
+                Layout.fillWidth: true
+                severity: LogosNotice.Error
+                title: "This card is not certified by Keycard"
+                message: "Keycard didn't sign this card's identity. It may be a card someone loaded "
+                         + "the Keycard software onto, or a counterfeit made to look like a Keycard. "
+                         + "A counterfeit could keep your PIN or your keys and send them to whoever "
+                         + "made it. Trust it only if you put the Keycard applet on this card yourself, "
+                         + "and its identity below is the one you gave it."
+            }
+            LogosText {
+                objectName: "untrustedIdentity"
                 visible: root.unsigned.length > 0
                 Layout.fillWidth: true
-                Layout.preferredHeight: untrustedColumn.implicitHeight + 2 * Theme.spacing.medium
-                color: "transparent"
-                border.color: Theme.palette.error
-                border.width: 2
-                radius: 6
-                ColumnLayout {
-                    id: untrustedColumn
-                    x: Theme.spacing.medium
-                    y: Theme.spacing.medium
-                    width: parent.width - 2 * Theme.spacing.medium
-                    spacing: Theme.spacing.small
-                    LogosText {
-                        text: "This card is not certified by Keycard"
-                        font.bold: true
-                        color: Theme.palette.error
-                    }
-                    LogosText {
-                        objectName: "untrustedWarning"
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        wrapMode: Text.WordWrap
-                        text: "Keycard didn't sign this card's identity. It may be a card someone loaded "
-                              + "the Keycard software onto, or a counterfeit made to look like a Keycard. "
-                              + "A counterfeit could keep your PIN or your keys and send them to whoever "
-                              + "made it. Trust it only if you put the Keycard applet on this card yourself, "
-                              + "and its identity below is the one you gave it."
-                    }
-                    LogosText {
-                        objectName: "untrustedIdentity"
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        wrapMode: Text.WrapAnywhere
-                        textFormat: Text.PlainText
-                        font.family: "monospace"
-                        text: root.unsigned.length > 0
-                              ? "Its identity: " + root.grouped(root.unsigned[0].untrusted) : ""
-                    }
-                    LogosCheckbox {
-                        id: ownCard
-                        objectName: "trustOwnCard"
-                        text: "I put the Keycard applet on this card myself"
-                    }
+                wrapMode: Text.WrapAnywhere
+                textFormat: Text.PlainText
+                font.family: Theme.typography.mono
+                text: root.unsigned.length > 0
+                      ? "Its identity: " + root.grouped(root.unsigned[0].untrusted) : ""
+            }
+            LogosCheckbox {
+                id: ownCard
+                objectName: "trustOwnCard"
+                visible: root.unsigned.length > 0
+                Layout.fillWidth: true
+                text: "I put the Keycard applet on this card myself"
+            }
+            SheetError { id: trustError; objectName: "trustError" }
+            LogosButtonRow {
+                Layout.fillWidth: true
+                stackOnPhone: false
+                leftActions: [ LogosButton { text: "Close"; onClicked: trustSheet.close() } ]
+                rightActions: [
                     LogosButton {
                         objectName: "trustButton"
+                        visible: root.unsigned.length > 0
                         text: "Trust this card"
                         enabled: root.ready && ownCard.checked && root.unsigned.length > 0
                         onClicked: {
@@ -766,10 +783,8 @@ Item {
                                         }, function () { ownCard.checked = false; trustError.lost() })
                         }
                     }
-                    SheetError { id: trustError; objectName: "trustError" }
-                }
+                ]
             }
-            LogosButton { text: "Close"; onClicked: trustSheet.close() }
         }
     }
     LogosDialog {
@@ -786,11 +801,12 @@ Item {
         // since an inserted card would be remembered again at once.
         readonly property bool seedWallet: cardId.indexOf("seed:") === 0
         readonly property bool needsCardOut: connected && !seedWallet
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 40, 580)
+        preferredWidth: 580
+        // Not closed while the forget runs, by a press outside or a phone sheet's drag.
+        closePolicy: working ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
         onOpened: { working = false; forgetError.clear() }
         onClosed: forgetError.clear()
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
             spacing: Theme.spacing.medium
             LogosText {
                 Layout.fillWidth: true
@@ -818,27 +834,32 @@ Item {
                 text: "The card can stay in the reader. Afterwards it shows as a card not added yet."
             }
             SheetError { id: forgetError; objectName: "forgetSavedCardError" }
-            RowLayout {
-                LogosButton {
-                    objectName: "cancelForgetSavedCard"
-                    text: "Cancel"
-                    enabled: !forgetSheet.working
-                    onClicked: forgetSheet.close()
-                }
-                Item { Layout.fillWidth: true }
-                LogosButton {
-                    objectName: "confirmForgetSavedCard"
-                    text: forgetSheet.working ? "Forgetting…" : "Forget wallet"
-                    enabled: !!forgetSheet.group && !forgetSheet.needsCardOut && !forgetSheet.working
-                    onClicked: {
-                        forgetSheet.working = true
-                        forgetError.clear()
-                        logos.watch(root.backend.forgetSavedCard(forgetSheet.cardId), function(ok) {
-                            forgetSheet.working = false
-                            if (ok) forgetSheet.close(); else forgetError.take(root.backend, "The wallet was not forgotten.")
-                        }, function() { forgetSheet.working = false; forgetError.lost() })
+            LogosButtonRow {
+                Layout.fillWidth: true
+                stackOnPhone: false
+                leftActions: [
+                    LogosButton {
+                        objectName: "cancelForgetSavedCard"
+                        text: "Cancel"
+                        enabled: !forgetSheet.working
+                        onClicked: forgetSheet.close()
                     }
-                }
+                ]
+                rightActions: [
+                    LogosButton {
+                        objectName: "confirmForgetSavedCard"
+                        text: forgetSheet.working ? "Forgetting…" : "Forget wallet"
+                        enabled: !!forgetSheet.group && !forgetSheet.needsCardOut && !forgetSheet.working
+                        onClicked: {
+                            forgetSheet.working = true
+                            forgetError.clear()
+                            logos.watch(root.backend.forgetSavedCard(forgetSheet.cardId), function(ok) {
+                                forgetSheet.working = false
+                                if (ok) forgetSheet.close(); else forgetError.take(root.backend, "The wallet was not forgotten.")
+                            }, function() { forgetSheet.working = false; forgetError.lost() })
+                        }
+                    }
+                ]
             }
         }
     }

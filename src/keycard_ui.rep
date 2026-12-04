@@ -50,4 +50,12 @@ class KeycardUi
     // loaded the applet themselves, or stop trusting it.
     SLOT(bool trustCard(QString reader, QString identity))
     SLOT(bool forgetCard(QString identity))
+
+    // Ask the Signer app, through intents_module, to unlock the locked wallets (wallets.unlock);
+    // the wallets are read again once it has. A newer ask withdraws one still open.
+    SLOT(void askUnlock())
+    // The newest ask: `{ ask, state, error? }`, `{}` before any. `state` is asking, waiting (a
+    // provider may have it), or how it ended: ok, cancelled, refused (intents_module didn't take
+    // it) or error; `error` is intents_module's code.
+    PROP(QString unlockAskJson="{}" READONLY)
 }

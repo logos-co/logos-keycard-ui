@@ -1,0 +1,29 @@
+{
+  "name": "keycard_intent_probe",
+  "display_name": "Keycard intent probe",
+  "version": "1.0.0",
+  "type": "ui_qml",
+  "interface": "universal",
+  "category": "testing",
+  "description": "Test fixture: an app whose backend asks intents_module for the intent the Keycard app provides and shows what came back, and answers the wallets.unlock it asks for in the Signer app's place (not a real app)",
+  "main": "keycard_intent_probe_plugin",
+  "backend": "module",
+  "view": "qml/Main.qml",
+  "icon": "src/icons/icon.png",
+  "dependencies": [],
+  "interface_dependencies": [
+    { "name": "intents", "file": "contracts/intents.lidl", "input": "logos-intents-module" }
+  ],
+  "uses": [
+    { "intent": "evm.accounts.manage" }
+  ],
+  "provides": [
+    { "intent": "wallets.unlock" }
+  ],
+  "codegen": { "rep": "src/keycard_intent_probe.rep" },
+  "nix": {
+    "packages": { "build": [], "runtime": [] },
+    "external_libraries": [],
+    "cmake": { "find_packages": [], "extra_sources": [], "extra_include_dirs": [], "extra_link_libraries": [] }
+  }
+}

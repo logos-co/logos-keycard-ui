@@ -44,10 +44,28 @@ use another previously identified Shell connection for the same wallet.
 
 Each wallet's accounts are sealed under a key the Signer app releases once the person unlocks
 that wallet there. Until then the wallet shows as **Locked**, with no accounts, and its **Unlock**
-raises `wallets.unlock` to open the Signer app.
+asks for `wallets.unlock` to open the Signer app.
 
 It also answers `evm.accounts.manage`, so another app's **Manage accounts** can open it as well as
 the keystore's app.
+
+### Backend and intents
+
+The backend runs as the core module `keycard_ui_backend` (`"backend": "module"`), not in ui-host.
+It keeps no files of its own: cards, pairings, trust and accounts stay in `keycard_module` and
+`keycard_shell_module`. The modules it calls see `keycard_ui_backend` as the caller. Card
+administration (`administer`, which also reads a card's name and PIN and PUK tries) needs a
+`keycard_module` that admits `keycard_ui_backend`: 0.2.0 admits only `keycard_ui` and refuses
+those calls.
+
+Intents go through the backend and `intents_module` only; the view makes no intent calls, and CI
+fails if `src/qml` uses Basecamp's QML intent path (`logos.request(`, `logos.respond(`,
+`onIntentRequested`). `evm.accounts.manage` is a hand-off, answered on arrival by the backend's
+`deliver()`. **Unlock** asks for `wallets.unlock` from the backend (`askUnlock()`); once the Signer
+app has met it, the backend reads the wallets again. A newer Unlock withdraws the ask still open,
+and so does closing the app. The view gets each step in `unlockAskJson`. So this app needs a Signer
+app that answers `wallets.unlock` through its backend, and reaches only apps that ask for
+`evm.accounts.manage` from theirs.
 
 Unsigned applet 4.0 cards still require explicit review of their identity and the existing
 counterfeit warning before they can be trusted. A card used in a reader has no trusted display:
@@ -55,6 +73,26 @@ the transaction must be checked in the signer app before its PIN is entered.
 
 Build with `ws build logos-keycard-ui --auto-local`. The runtime dependencies must be built
 from matching source when using the wallet grouping APIs added in this change.
+
+Tests, which need no card:
+
+```bash
+nix run .#ui-tests                                   # tests/*.mjs in Basecamp, beside
+                                                     # tests/fixtures/intent-probe, with a
+                                                     # simulated Keycard and an emulated Shell
+nix build .#checks.<system>.intent-provider          # the backend answers the hand-off and
+                                                     # asks for wallets.unlock
+```
+
+`tests/backend-module.mjs` checks that `keycard_module` lets the backend administer a card. The
+pinned `keycard_module` 0.2.0 refuses it, so that test fails until `flake.lock` moves to a release
+that admits `keycard_ui_backend`; until then, run the tests against such a `keycard_module` with
+`--override-input keycard_module <its flake>`.
+
+`tests/upstream-blocked.mjs` runs only with `KEYCARD_UPSTREAM_TESTS=1`: it fails until
+logos-account-kit's `WalletCard` lets a device strip's action move under its text at a phone's
+width (then `scripts/vendor.sh` from the kit, here). Dev runs name `keystore_module` themselves (see
+`flake.nix`) until `signer_manager_module`'s flake exports its config.
 
 Licensed under MIT or Apache-2.0.
 
