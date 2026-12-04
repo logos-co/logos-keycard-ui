@@ -18,11 +18,17 @@
       inputs.keycard_module.follows = "keycard_module";
       inputs.keycard_shell_module.follows = "keycard_shell_module";
     };
+    # contracts/intents.lidl, for the backend's modules().bind_intents(): the file only, so it
+    # builds nothing of intents_module.
+    logos-intents-module = {
+      url = "github:logos-co/logos-intents-module";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
   };
 
   # mkLogosQmlModule assembles the QML into the package, which the .lgx step needs.
-  outputs = inputs@{ logos-module-builder, keycard_module, keycard_shell_module, signer_manager_module,
-                     ... }:
+  outputs = inputs@{ logos-module-builder, logos-intents-module, keycard_module, keycard_shell_module,
+                     signer_manager_module, ... }:
     let
       app = logos-module-builder.lib.mkLogosQmlModule {
         src = ./.;
@@ -30,6 +36,14 @@
         flakeInputs = inputs;
       };
 
+      # tests/intents-module.mjs: an app whose backend asks for evm.accounts.manage through
+      # intents_module, and answers wallets.unlock in the Signer app's place. ui-tests open it
+      # beside this app, every request opened at once.
+      probe = logos-module-builder.lib.mkLogosQmlModule {
+        src = ./tests/fixtures/intent-probe;
+        configFile = ./tests/fixtures/intent-probe/metadata.json;
+        flakeInputs = { inherit logos-module-builder logos-intents-module; };
+      };
       pkgsFor = system: logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
       lib = logos-module-builder.inputs.nixpkgs.lib;
 
@@ -44,16 +58,47 @@
       withDevDeps = system: name: program: (pkgsFor system).writeShellScriptBin name ''
         exec ${program} ${devDepArgs system} "$@"
       '';
+
+      # evm.accounts.manage through intents_module: the backend module takes deliveries (the
+      # glue refuses them all when KeycardUiBackend has no deliver()), and its own metadata.json,
+      # which intents_module reads, provides the intent as a hand-off and asks for wallets.unlock.
+      intentProvider = system:
+        let
+          pkgs = pkgsFor system;
+          lm = logos-module-builder.inputs.logos-module.packages.${system}.default;
+          built = app.packages.${system}.default;
+          ext = if pkgs.stdenv.hostPlatform.isDarwin then "dylib" else "so";
+        in pkgs.runCommand "keycard-ui-intent-provider" { nativeBuildInputs = [ pkgs.jq lm ]; } ''
+          set -euo pipefail
+          plugin=${built}/lib/keycard_ui_backend_plugin.${ext}
+          methods=$(lm methods "$plugin" --json | jq -c '[.[].name]')
+          test "$methods" = '["view_endpoint","deliver"]' \
+            || { echo "FAIL: the backend module's methods are $methods"; exit 1; }
+          if grep -aq "has no QString deliver" "$plugin"; then
+            echo "FAIL: KeycardUiBackend has no deliver(), so every delivery is refused"; exit 1
+          fi
+          echo "PASS: the backend module hands deliveries to KeycardUiBackend::deliver()"
+          jq -e '.provides | any(.intent == "evm.accounts.manage" and .handoff == true)' \
+            ${built}/lib/keycard_ui_backend/metadata.json > /dev/null \
+            || { echo "FAIL: the backend's metadata.json does not provide the hand-off"; exit 1; }
+          echo "PASS: the backend's metadata.json provides evm.accounts.manage"
+          jq -e '.uses | any(.intent == "wallets.unlock")' \
+            ${built}/lib/keycard_ui_backend/metadata.json > /dev/null \
+            || { echo "FAIL: the backend's metadata.json does not ask for wallets.unlock"; exit 1; }
+          echo "PASS: the backend's metadata.json asks for wallets.unlock"
+          touch $out
+        '';
     in
     app // {
       # Dev and test outputs for the hosts the tests run on; Windows is a cross target only.
       packages = builtins.mapAttrs (system: packages:
         if system == "x86_64-windows" then packages else
-        packages // lib.optionalAttrs (packages ? ui-dev) {
+        packages // { intent-probe = probe.packages.${system}.install; }
+        // lib.optionalAttrs (packages ? ui-dev) {
           ui-dev = withDevDeps system "run-logos-standalone-ui" "${packages.ui-dev}/bin/run-logos-standalone-ui";
         }) app.packages;
-      # ui-tests: a simulated Keycard in a reader (the module's jCardSim one, PIN 123456) and an
-      # emulated Shell over USB, both serving until the tests end. No card needed.
+      # ui-tests: beside the probe, a simulated Keycard in a reader (the module's jCardSim one, PIN
+      # 123456) and an emulated Shell over USB, both serving until the tests end. No card needed.
       apps = builtins.mapAttrs (system: apps:
         if system == "x86_64-windows" || !(apps ? ui-tests) then apps else apps // {
           default = {
@@ -76,9 +121,12 @@
               pids+=($!)
               for _ in $(seq 1 30); do [ -s "$sim/shell.log" ] && break; sleep 1; done
               export KEYCARD_SIMULATOR=127.0.0.1:$port KEYCARD_SHELL_EMULATOR=$(head -n1 "$sim/shell.log")
-              ${apps.ui-tests.program} ${devDepArgs system} "$@"
+              ${apps.ui-tests.program} --module ${probe.packages.${system}.install} --intents-attention immediate ${devDepArgs system} "$@"
             '');
           };
         }) app.apps;
+      checks = builtins.mapAttrs (system: checks:
+        if system == "x86_64-windows" then checks
+        else checks // { intent-provider = intentProvider system; }) app.checks;
     };
 }

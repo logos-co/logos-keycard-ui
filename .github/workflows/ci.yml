@@ -150,6 +150,18 @@ jobs:
               echo "::error::unexpected ReferenceError above"; exit 1
             fi'
 
+      - name: Gate C — no QML intent path
+        working-directory: logos-keycard-ui
+        # Intents go through the backend and intents_module only: Basecamp 0.5 turns its QML
+        # intent path off, and an app on it answers no one there.
+        run: |
+          test -d src/qml
+          if grep -rnE --include='*.qml' --include='*.js' \
+               'logos\.(request|respond)[[:space:]]*\(|onIntentRequested' src/qml; then
+            echo "::error::the view asks or answers on Basecamp's QML intent path; do it in the backend"
+            exit 1
+          fi
+
   accountkit:
     name: src/qml/accountkit is logos-account-kit as pinned
     runs-on: ubuntu-latest

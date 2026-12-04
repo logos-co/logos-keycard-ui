@@ -27,11 +27,6 @@ Item {
         function onViewModuleReadyChanged(name, isReady) {
             if (name === "keycard_ui") { root.ready = isReady && root.backend !== null; if (root.ready) root.startupStalled = false }
         }
-        // Opened to manage accounts: being here answers it, and `handoff` keeps the person here.
-        function onIntentRequested(requestId, intent, params, requesterName) {
-            if (intent !== "evm.accounts.manage") return
-            logos.respond(requestId, true, ({}), "")
-        }
     }
     function j(t, fb) { try { return JSON.parse(t || fb) } catch(e) { return JSON.parse(fb) } }
     readonly property var cards: ready ? j(backend.cardsJson, "[]") : []
@@ -142,10 +137,9 @@ Item {
 
     function cardId(c) { return c.secureChannel === 2 ? "identity:" + c.identity : "instance:" + c.instanceUid }
     function shortId(id) { var s = (id || "").split(":").pop(); return s.length > 16 ? s.slice(0,8) + "…" + s.slice(-8) : s }
-    // A wallet's accounts are sealed until the person unlocks it there.
-    function unlockInSigner() {
-        logos.request("wallets.unlock", ({}), function (res) { if (res.ok) root.backend.refresh() })
-    }
+    // A wallet's accounts are sealed until the person unlocks it there. The backend asks for
+    // wallets.unlock through intents_module, and reads the wallets again once it is met.
+    function unlockInSigner() { root.backend.askUnlock() }
     function groupName(g) {
         if (!g) return "Keycard"
         if (g.id.indexOf("seed:") === 0)
