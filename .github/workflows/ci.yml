@@ -1,7 +1,8 @@
 name: CI
 
 # What this repo can assert without a Keycard: the flake builds and packages, and the view resolves
-# its imports and constructs. The design system is checked out beside the repo for its QML.
+# its imports and constructs. The design system is checked out beside the repo for its QML, at the
+# revision the oldest Basecamp the app supports ships: 0.4.0, design system b632215.
 
 on:
   pull_request:
@@ -56,27 +57,23 @@ jobs:
         with:
           path: logos-keycard-ui
 
-      # The design system's source decides whether `import Logos.Controls` resolves.
-      - name: Find the design-system and logos-nix revisions the builder pins
-        id: ds
+      - name: Find the logos-nix revision the builder pins
         working-directory: logos-keycard-ui
         shell: bash
         run: |
           set -euo pipefail
-          rev=$(jq -r '.nodes as $n | ($n[.root].inputs["logos-module-builder"]) as $b
-                       | $n[$n[$b].inputs["logos-design-system"]].locked.rev' flake.lock)
-          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no design-system pin in flake.lock ($rev)"; exit 1; }
-          echo "rev=$rev" >> "$GITHUB_OUTPUT"
           # Qt comes from the logos-nix the builder pins, as in the build; never the runner's nixpkgs.
           nix=$(jq -r '.nodes as $n | ($n[.root].inputs["logos-module-builder"]) as $b
                        | $n[$n[$b].inputs["logos-nix"]].locked.rev' flake.lock)
           [[ "$nix" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no logos-nix pin in flake.lock ($nix)"; exit 1; }
           echo "QT=github:logos-co/logos-nix/$nix" >> "$GITHUB_ENV"
 
+      # The design system's source decides whether `import Logos.Controls` resolves. Basecamp
+      # 0.4.0's: a control or property added after it fails here.
       - uses: actions/checkout@v4
         with:
           repository: logos-co/logos-design-system
-          ref: ${{ steps.ds.outputs.rev }}
+          ref: b632215a4d0574bbe98ce901d423709daf1de404
           path: logos-design-system
 
       - name: Install Nix and set up the shared cache

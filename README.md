@@ -49,12 +49,36 @@ raises `wallets.unlock` to open the Signer app.
 It also answers `evm.accounts.manage`, so another app's **Manage accounts** can open it as well as
 the keystore's app.
 
+### Backend
+
+The backend runs as the core module `keycard_ui_backend` (`"backend": "module"`), not in ui-host.
+It keeps no files of its own: cards, pairings, trust and accounts stay in `keycard_module` and
+`keycard_shell_module`. The modules it calls see `keycard_ui_backend` as the caller. Card
+administration (`administer`, which also reads a card's name and PIN and PUK tries) needs a
+`keycard_module` that admits `keycard_ui_backend`: 0.2.0 admits only `keycard_ui` and refuses
+those calls.
+
 Unsigned applet 4.0 cards still require explicit review of their identity and the existing
 counterfeit warning before they can be trusted. A card used in a reader has no trusted display:
 the transaction must be checked in the signer app before its PIN is entered.
 
 Build with `ws build logos-keycard-ui --auto-local`. The runtime dependencies must be built
 from matching source when using the wallet grouping APIs added in this change.
+
+Tests, which need no card:
+
+```bash
+nix run .#ui-tests                                   # tests/*.mjs in Basecamp, with a
+                                                     # simulated Keycard and an emulated Shell
+```
+
+`tests/backend-module.mjs` checks that `keycard_module` lets the backend administer a card. The
+pinned `keycard_module` 0.2.0 refuses it, so that test fails until `flake.lock` moves to a release
+that admits `keycard_ui_backend`; until then, run the tests against such a `keycard_module` with
+`--override-input keycard_module <its flake>`.
+
+Dev runs name `keystore_module` themselves (see `flake.nix`) until `signer_manager_module`'s flake
+exports its config.
 
 Licensed under MIT or Apache-2.0.
 
