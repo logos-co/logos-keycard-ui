@@ -90,6 +90,10 @@ struct IntentsState {
     }
     // A request is taken as h-<n>, and its result read as still open.
     QStringList requests;
+    QStringList cancels;
+    // A cancel answered before cancelAsync() returns, as the generated client does when it has
+    // no transport to the module.
+    bool cancelAnswersAtOnce = false;
     QObject events;  // the replies still pending when a test ends go with it
     void later(std::function<void()> fn) {
         QMetaObject::invokeMethod(&events, std::move(fn), Qt::QueuedConnection);
@@ -119,9 +123,12 @@ struct Intents {
         r.value = QStringLiteral("{\"ok\":true,\"state\":\"open\"}");
         s->later([callback, r] { callback(r); });
     }
-    void cancelAsync(const QString&, const QString&, std::function<void(QString)> callback,
+    void cancelAsync(const QString& handle, const QString&, std::function<void(QString)> callback,
                      Timeout = Timeout()) {
-        s->later([callback] { callback(QStringLiteral("{\"ok\":true}")); });
+        s->cancels << handle;
+        const QString reply = QStringLiteral("{\"ok\":true}");
+        if (s->cancelAnswersAtOnce) callback(reply);
+        else s->later([callback, reply] { callback(reply); });
     }
     void respondAsync(const QString& dispatch, bool ok, const QString& dataJson, const QString& error,
                       std::function<void(QString)> callback, Timeout = Timeout()) {

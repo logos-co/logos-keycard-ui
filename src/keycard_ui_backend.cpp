@@ -335,8 +335,11 @@ LogosShutdown KeycardUiBackend::aboutToUnload()
     // (withdrawn then, if it took it), and the open ask's withdrawal. Each call has its Timeout.
     m_unloading = true;
     m_poll.stop();
+    // Held through the withdrawal: one answered before cancelAsync() returns (the generated client
+    // does, with no transport) leaves the finish to the Synchronous return below.
+    holdOne();
     withdrawUnlock();
-    if (m_inFlight == 0) {
+    if (--m_inFlight == 0) {
         m_unloadDone = true;
         return LogosShutdown::Synchronous;
     }

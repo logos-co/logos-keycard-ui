@@ -1,7 +1,7 @@
 // evm.accounts.manage through KeycardUiBackend::deliver(), as intents_module delivers it, and the
 // unload, with fakes of the generated SDK (fakes/). The unload waits until intents_module has
 // replied to the answer of every delivery deliver() took, closing too; once it is done, a delivery
-// is refused.
+// is refused. It is done once, by unloadFinished() or a Synchronous return.
 
 #include "keycard_ui_backend.h"
 #include "logos_sdk.h"
@@ -135,6 +135,18 @@ private slots:
         QVERIFY2(logged("d-7"), qPrintable(g_warnings.join(u'\n')));
     }
 
+    // The unload withdraws the open Unlock ask. A withdrawal answered before cancelAsync() returns,
+    // as the generated client answers when it has no transport, finishes the unload only once.
+    void aWithdrawalAnsweredAtOnceFinishesTheUnloadOnce() {
+        startBackend();
+        m_backend->askUnlock();
+        QTRY_VERIFY(m_backend->unlockAskJson().contains(QStringLiteral("\"waiting\"")));
+        intents().cancelAnswersAtOnce = true;
+        QVERIFY(unload() == LogosShutdown::Synchronous);
+        QCOMPARE(intents().cancels, QStringList{QStringLiteral("h-1")});
+        QTest::qWait(100);
+        QCOMPARE(m_finished, 0);
+    }
 };
 
 QTEST_GUILESS_MAIN(UnloadTest)
