@@ -42,8 +42,9 @@ test("desktop: the app and a simulated card's wallet", async (app) => {
   if (width < 900) throw new Error(`the view is ${width} px wide, not a desktop's`);
 });
 
-// They were 560 px (Add accounts) and 380 px (a card flow) tall on a desktop, in every phase: the
-// height stays, while working too, when the footer shows no button.
+// They are 576 px (Add accounts) and 395 px (a card flow) tall on a desktop, in every phase: the
+// height stays, while working too, when the footer shows no button. (560 and 380 before their
+// buttons moved to the dialog's footer, whose padding is the design system's.)
 test("desktop: Add accounts and a card flow keep their heights, working too", async (app) => {
   await view(app, "root.openAdd(root.visibleIdentified[0])");
   await until(app, "addSheet.opened", "the flow open", 5000);
@@ -67,7 +68,7 @@ test("desktop: Add accounts and a card flow keep their heights, working too", as
   await until(app, "!cardFlow.visible", "the flow closed", 5000, admin);
   await view(app, "areaTabs.currentIndex = 0");
   const got = JSON.stringify({ add, addWorking, card, cardWorking });
-  if ([add, addWorking].some((h) => Math.abs(h - 560) > 1) || [card, cardWorking].some((h) => Math.abs(h - 380) > 1))
+  if ([add, addWorking].some((h) => Math.abs(h - 576) > 1) || [card, cardWorking].some((h) => Math.abs(h - 395) > 1))
     throw new Error(`heights ${got}`);
 });
 
@@ -167,9 +168,11 @@ test("desktop: a tap beside the trust dialog's attestation, on the empty rest of
   await view(app, "trustSheet.open()");
   await until(app, "trustSheet.opened", "the trust dialog open", 5000);
   try {
+    // As with a card under review: its identity on a line of its own, as wide as the dialog.
+    await evalOn(app, "untrustedIdentity", `visible = true; text = "Its identity: ${"0a1b2c3d ".repeat(8).trim()}"; true`);
     await evalOn(app, "trustOwnCard", "visible = true; checked = false; true");
     // Where the dialog has laid the line out: it moves once, as the dialog grows to hold it.
-    const at = () => evalOn(app, "trustOwnCard", "JSON.stringify([mapToItem(root, 0, 0), width, height])");
+    const at = () => evalOn(app, "trustOwnCard", "JSON.stringify([mapToItem(review.parent, 0, 0), width, height])");
     let last = await at();
     await app.waitFor(async () => {
       await new Promise((r) => setTimeout(r, 250));
@@ -177,9 +180,10 @@ test("desktop: a tap beside the trust dialog's attestation, on the empty rest of
       if (now !== last) { last = now; throw new Error(`moving: ${now}`); }
     }, { timeout: 5000, interval: 0, description: "the attestation's line laid out" });
     const line = await evalOn(app, "trustOwnCard", `(function () {
-      var column = parent, p = mapToItem(root, 0, 0);
-      var from = p.x + Math.ceil(implicitWidth) + 24, to = column.mapToItem(root, column.width, 0).x;
-      var probe = Qt.createQmlObject('import QtQuick; Item { objectName: "trustLineProbe" }', root, "trustLineProbe");
+      // In the view, which the dialog is placed in.
+      var column = parent, view = review.parent, p = mapToItem(view, 0, 0);
+      var from = p.x + Math.ceil(implicitWidth) + 24, to = column.mapToItem(view, column.width, 0).x;
+      var probe = Qt.createQmlObject('import QtQuick; Item { objectName: "trustLineProbe" }', view, "trustLineProbe");
       probe.x = from; probe.y = p.y; probe.width = Math.max(0, to - from); probe.height = height;
       return JSON.stringify({ box: Math.round(width), text: Math.ceil(implicitWidth), probe: Math.round(probe.width) });
     })()`);
@@ -194,7 +198,9 @@ test("desktop: a tap beside the trust dialog's attestation, on the empty rest of
     await until(app, "checked === true", "the attestation checked by its label", 3000, (a, e) => evalOn(a, "trustOwnCard", e));
   } finally {
     await view(app, `(function () { for (var i = 0; i < root.children.length; i++) if (root.children[i].objectName === "trustLineProbe") root.children[i].destroy(); return true })()`);
-    await evalOn(app, "trustOwnCard", "checked = false; visible = Qt.binding(function () { return root.unsigned.length > 0 }); true");
+    await evalOn(app, "trustOwnCard", "checked = false; visible = Qt.binding(function () { return review.reviewing }); true");
+    await evalOn(app, "untrustedIdentity", `visible = Qt.binding(function () { return review.reviewing });
+      text = Qt.binding(function () { return review.reviewing ? "Its identity: " + review.grouped(review.reviewIdentity) : "" }); true`);
     await view(app, "trustSheet.close()");
     await until(app, "!trustSheet.visible", "the trust dialog closed", 5000);
   }

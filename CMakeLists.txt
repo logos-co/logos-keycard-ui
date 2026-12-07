@@ -16,6 +16,7 @@ logos_module(
     REP_FILE src/keycard_ui.rep
     SOURCES
         src/keycard_ui_backend.h
+        src/unlock_end.h
         src/keycard_ui_backend.cpp
     INCLUDE_DIRS
         src

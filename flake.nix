@@ -155,6 +155,14 @@
         }) app.apps;
       checks = builtins.mapAttrs (system: checks:
         if system == "x86_64-windows" then checks
-        else checks // { dev-deps = devDeps system; intent-provider = intentProvider system; }) app.checks;
+        else checks // {
+          dev-deps = devDeps system;
+          intent-provider = intentProvider system;
+          # How an unlock intents_module settled with a no is shown (src/unlock_end.h).
+          unlock-end = (pkgsFor system).runCommandCC "keycard-ui-unlock-end" { } ''
+            $CXX -std=c++17 -Wall -Werror -I ${./src} ${./tests/unit/unlock_end_test.cpp} -o test
+            ./test | tee $out
+          '';
+        }) app.checks;
     };
 }

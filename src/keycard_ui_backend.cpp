@@ -1,9 +1,11 @@
 #include "keycard_ui_backend.h"
+#include "unlock_end.h"
 
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
+#include <QScopeGuard>
 
 // The generated umbrella carrying `struct LogosModules`.
 #include "logos_sdk.h"
@@ -164,14 +166,17 @@ QString KeycardUiBackend::deliver(const QString &dispatch, const QString &intent
     if (intent != QLatin1String(kManageIntent) || !isContextReady())
         return QStringLiteral("{\"ok\":false}");
     qInfo().noquote() << "keycard_ui: evm.accounts.manage for" << requester;
-    // Answered from the event loop, once intents_module has this delivery's reply.
+    // Answered from the event loop, once intents_module has this delivery's reply. Taken from here
+    // until the answer's call has run, closing too: an unload waits for it (aboutToUnload()).
+    holdOne();
     QTimer::singleShot(0, this, [this, dispatch] {
         modules().bind_intents(QStringLiteral("intents_module"))
             .respondAsync(dispatch, true, QStringLiteral("{}"), QString(),
-                          [](const QString &reply) {
+                          [this](const QString &reply) {
                               if (!parseObject(reply).value(QStringLiteral("ok")).toBool())
                                   qWarning().noquote() << "keycard_ui: intents_module did not "
                                                           "take the answer:" << reply;
+                              releaseOne();
                           },
                           Timeout(kIntentCallMs));
     });
@@ -180,6 +185,8 @@ QString KeycardUiBackend::deliver(const QString &dispatch, const QString &intent
 
 void KeycardUiBackend::askUnlock()
 {
+    if (m_unloading)
+        return;
     withdrawUnlock();
     const int ask = ++m_unlockAsk;
     setUnlockAsk(QStringLiteral("asking"));
@@ -187,18 +194,38 @@ void KeycardUiBackend::askUnlock()
         setUnlockAsk(QStringLiteral("refused"), QStringLiteral("unavailable"));
         return;
     }
+    holdOne();
     modules().bind_intents(intentsModule()).requestAsyncResult(QLatin1String(kUnlockIntent),
         QStringLiteral("{}"),
         [this, ask](logos::AsyncResult<QString> reply) {
+            const auto release = qScopeGuard([this] { releaseOne(); });
             const QJsonObject r = parseObject(reply.value);
             const bool taken = reply.ok() && r.value(QStringLiteral("ok")).toBool();
             const QString handle = r.value(QStringLiteral("handle")).toString();
             const QString receipt = r.value(QStringLiteral("receipt")).toString();
-            if (ask != m_unlockAsk) {
-                // A newer ask replaced it before intents_module answered: withdraw it too.
-                if (taken)
-                    modules().bind_intents(intentsModule())
-                        .cancelAsync(handle, receipt, [](const QString &) {}, Timeout(kIntentCallMs));
+            if (m_unloading || ask != m_unlockAsk) {
+                // The app is closing, or a newer ask replaced it: withdraw it too.
+                const bool closing = m_unloading;
+                if (!taken)
+                    return;
+                holdOne();
+                modules().bind_intents(intentsModule()).cancelAsync(handle, receipt,
+                    [this, closing](const QString &r) {
+                        if (closing && parseObject(r).value(QStringLiteral("ok")).toBool())
+                            qInfo().noquote() << "keycard_ui: closing; withdrew the wallets.unlock "
+                                                 "ask intents_module took meanwhile";
+                        else if (closing)
+                            qWarning().noquote() << "keycard_ui: closing; intents_module did not "
+                                                    "take the withdrawal of wallets.unlock:" << r;
+                        releaseOne();
+                    },
+                    Timeout(closing ? kUnloadCallMs : kIntentCallMs));
+                return;
+            }
+            if (!reply.ok()) {
+                // No answer is not a no: intents_module may have taken it, and the Signer app may
+                // unlock the wallets all the same.
+                unlockEndedUnknown(QStringLiteral("failed"));
                 return;
             }
             if (!taken) {
@@ -216,6 +243,7 @@ void KeycardUiBackend::askUnlock()
 
 void KeycardUiBackend::fetchUnlockResult(const QString &handle)
 {
+    if (m_unloading) return;
     if (handle.isEmpty() || handle != m_unlockHandle || !isContextReady())
         return;
     modules().bind_intents(intentsModule()).resultAsyncResult(handle, m_unlockReceipt,
@@ -244,10 +272,11 @@ void KeycardUiBackend::fetchUnlockResult(const QString &handle)
                 return;
             }
             const QString error = result.value(QStringLiteral("error")).toString();
-            if (error == QStringLiteral("cancelled"))
-                setUnlockAsk(error, error);
-            else
-                unlockEndedUnknown(error.isEmpty() ? QStringLiteral("failed") : error);
+            switch (unlockEnd(error.toStdString())) {
+            case UnlockEnd::Cancelled: setUnlockAsk(error, error); break;
+            case UnlockEnd::Refused: setUnlockAsk(QStringLiteral("refused"), error); break;
+            case UnlockEnd::Unknown: unlockEndedUnknown(error.isEmpty() ? QStringLiteral("failed") : error); break;
+            }
         },
         Timeout(kIntentCallMs));
 }
@@ -260,13 +289,14 @@ void KeycardUiBackend::unlockEndedUnknown(const QString &error)
     refresh();
 }
 
-bool KeycardUiBackend::withdrawUnlock(std::function<void()> done)
+bool KeycardUiBackend::withdrawUnlock()
 {
     if (m_unlockHandle.isEmpty() || !isContextReady())
         return false;
     // The provider isn't told: what it shows stays up, and its answer is dropped.
+    holdOne();
     modules().bind_intents(intentsModule()).cancelAsync(m_unlockHandle, m_unlockReceipt,
-        [done](const QString &) { if (done) done(); }, Timeout(done ? kUnloadCallMs : kIntentCallMs));
+        [this](const QString &) { releaseOne(); }, Timeout(m_unloading ? kUnloadCallMs : kIntentCallMs));
     m_unlockHandle.clear();
     m_unlockReceipt.clear();
     return true;
@@ -274,6 +304,8 @@ bool KeycardUiBackend::withdrawUnlock(std::function<void()> done)
 
 void KeycardUiBackend::intentsLost()
 {
+    // An ask still on its way needs nothing here: sent to the instance that went away, its call gets
+    // no answer and ends unknown (askUnlock()); sent to the new one, it is answered as any other.
     if (m_unlockHandle.isEmpty())
         return;
     qInfo().noquote() << "keycard_ui: intents_module restarted; the open wallets.unlock ask ends as failed";
@@ -292,12 +324,44 @@ void KeycardUiBackend::setUnlockAsk(const QString &state, const QString &error)
 
 LogosShutdown KeycardUiBackend::aboutToUnload()
 {
-    return withdrawUnlock([this] { unloadFinished(); }) ? LogosShutdown::Asynchronous
-                                                        : LogosShutdown::Synchronous;
+    // No new work from here (closing()); what is already out is waited for: every delivery taken
+    // until its answer's call has run, every unlock request until intents_module has answered it
+    // (withdrawn then, if it took it), and the open ask's withdrawal. Each call has its Timeout.
+    m_unloading = true;
+    m_poll.stop();
+    withdrawUnlock();
+    if (m_inFlight == 0) {
+        m_unloadDone = true;
+        return LogosShutdown::Synchronous;
+    }
+    qInfo().noquote() << QStringLiteral("keycard_ui: closing; waiting for %1 call(s) to intents_module").arg(m_inFlight);
+    return LogosShutdown::Asynchronous;
+}
+
+void KeycardUiBackend::holdOne()
+{
+    ++m_inFlight;
+}
+
+void KeycardUiBackend::releaseOne()
+{
+    if (--m_inFlight == 0 && m_unloading && !m_unloadDone) {
+        m_unloadDone = true;
+        unloadFinished();
+    }
+}
+
+bool KeycardUiBackend::closing()
+{
+    if (!m_unloading)
+        return false;
+    setLastError(QStringLiteral("The Keycard app is closing."));
+    return true;
 }
 
 bool KeycardUiBackend::refresh()
 {
+    if (m_unloading) return false;
     const QJsonObject cards = parseObject(modules().keycard_module.cards());
     const QJsonArray present = cards.value(QStringLiteral("cards")).toArray();
     setCardsJson(ok(cards, QStringLiteral("cards")) ? compact(present) : QStringLiteral("[]"));
@@ -373,6 +437,7 @@ bool KeycardUiBackend::refresh()
 bool KeycardUiBackend::offer(QString reader, QString familiesJson, QString chain, int account,
                              QString label, QString pin)
 {
+    if (closing()) { wipe(pin); return false; }
     const bool result = offerChecked(reader, familiesJson, chain, account, label, pin, QString());
     wipe(pin);
     return result;
@@ -409,6 +474,7 @@ bool KeycardUiBackend::offerChecked(QString reader, QString familiesJson, QStrin
 
 void KeycardUiBackend::poll()
 {
+    if (m_unloading) { m_poll.stop(); return; }
     if (m_job.isEmpty()) {
         m_poll.stop();
         return;
@@ -448,6 +514,7 @@ void KeycardUiBackend::poll()
 
 bool KeycardUiBackend::removeAccount(QString id)
 {
+    if (closing()) return false;
     startAction();
     const bool removed = ok(parseObject(modules().keycard_module.remove_account(id)),
                             QStringLiteral("remove"));
@@ -457,6 +524,7 @@ bool KeycardUiBackend::removeAccount(QString id)
 
 bool KeycardUiBackend::pair(QString reader, QString pairingPassword)
 {
+    if (closing()) { wipe(pairingPassword); return false; }
     startAction();
     QJsonObject p;
     if (!reader.isEmpty())
@@ -475,6 +543,7 @@ bool KeycardUiBackend::pair(QString reader, QString pairingPassword)
 
 bool KeycardUiBackend::changePin(QString reader, QString pin, QString newPin)
 {
+    if (closing()) { wipe(pin); wipe(newPin); return false; }
     startAction();
     QJsonObject p;
     if (!reader.isEmpty())
@@ -496,6 +565,7 @@ bool KeycardUiBackend::changePin(QString reader, QString pin, QString newPin)
 
 bool KeycardUiBackend::unblockPin(QString reader, QString puk, QString newPin)
 {
+    if (closing()) { wipe(puk); wipe(newPin); return false; }
     startAction();
     QJsonObject p;
     if (!reader.isEmpty())
@@ -517,6 +587,7 @@ bool KeycardUiBackend::unblockPin(QString reader, QString puk, QString newPin)
 
 bool KeycardUiBackend::trustCard(QString reader, QString identity)
 {
+    if (closing()) return false;
     startAction();
     QJsonObject p;
     if (!reader.isEmpty())
@@ -532,6 +603,7 @@ bool KeycardUiBackend::trustCard(QString reader, QString identity)
 
 bool KeycardUiBackend::forgetCard(QString identity)
 {
+    if (closing()) return false;
     startAction();
     const bool forgot =
         ok(parseObject(modules().keycard_module.forget_card(identity)), QStringLiteral("forget"));
@@ -543,6 +615,7 @@ bool KeycardUiBackend::forgetCard(QString identity)
 
 bool KeycardUiBackend::renameCard(QString id, QString name)
 {
+    if (closing()) return false;
     startAction(); bool result = true;
     if (containsGroup(cardGroupsJson(), id)) result &= ok(parseObject(modules().keycard_module.rename_card(id, name)), "Rename wallet");
     if (containsGroup(shellGroupsJson(), id)) result &= ok(parseObject(modules().keycard_shell_module.rename_wallet(id, name)), "Rename wallet");
@@ -551,6 +624,7 @@ bool KeycardUiBackend::renameCard(QString id, QString name)
 
 bool KeycardUiBackend::forgetSavedCard(QString id)
 {
+    if (closing()) return false;
     startAction(); refresh();
     // A seed wallet forgets with its card inserted (keycard_module touches nothing on the card); a
     // physical card id still needs the card out, or the inserted card is remembered again at once.
@@ -565,6 +639,7 @@ bool KeycardUiBackend::forgetSavedCard(QString id)
 
 bool KeycardUiBackend::identifyWallet(QString serial)
 {
+    if (closing()) return false;
     startAction();
     if (!m_job.isEmpty()) { setLastError("A wallet operation is already in progress."); return false; }
     const auto reply = parseObject(modules().keycard_shell_module.add_accounts(text(QJsonObject{
@@ -576,6 +651,7 @@ bool KeycardUiBackend::identifyWallet(QString serial)
 
 bool KeycardUiBackend::verifyWallet(QString walletId, QString serial)
 {
+    if (closing()) return false;
     startAction();
     if (!m_job.isEmpty()) { setLastError("A wallet operation is already in progress."); return false; }
     if (!walletId.startsWith("seed:") || serial.isEmpty()) { setLastError("Choose an identified wallet and a connected Shell."); return false; }
@@ -589,6 +665,7 @@ bool KeycardUiBackend::verifyWallet(QString walletId, QString serial)
 // The UI supplies an explicit wallet, never whichever device happens to be first.
 bool KeycardUiBackend::addAccounts(QString walletId, QString connectionId, QString requestJson, QString pin)
 {
+    if (closing()) { wipe(pin); return false; }
     startAction();
     if (!m_job.isEmpty()) { wipe(pin); setLastError("An account is already being added."); return false; }
     QJsonObject params = parseObject(requestJson);
@@ -643,6 +720,7 @@ bool KeycardUiBackend::addAccounts(QString walletId, QString connectionId, QStri
 
 bool KeycardUiBackend::removeWalletAccount(QString walletId, QString accountId)
 {
+    if (closing()) return false;
     startAction(); bool result = true;
     const auto group = findGroup(walletsJson(), walletId);
     for (auto v : group.value("accounts").toArray()) {
@@ -658,6 +736,7 @@ bool KeycardUiBackend::removeWalletAccount(QString walletId, QString accountId)
 
 bool KeycardUiBackend::renameAccount(QString walletId, QString accountId, QString name)
 {
+    if (closing()) return false;
     startAction(); bool result = true;
     const auto group = findGroup(walletsJson(), walletId);
     for (auto v : group.value("accounts").toArray()) {
@@ -673,6 +752,7 @@ bool KeycardUiBackend::renameAccount(QString walletId, QString accountId, QStrin
 
 QString KeycardUiBackend::administer(QString paramsJson)
 {
+    if (closing()) { wipe(paramsJson); return QStringLiteral("{\"ok\":false,\"error\":\"The Keycard app is closing.\"}"); }
     if (!m_job.isEmpty()) {
         wipe(paramsJson);
         return QStringLiteral("{\"ok\":false,\"error\":\"A wallet operation is already in progress.\"}");

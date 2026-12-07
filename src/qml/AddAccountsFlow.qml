@@ -178,8 +178,9 @@ LogosDialog {
 
     title: ""
     // Placed in the view: centred, or a sheet across its bottom when the view is phone-wide. Its
-    // steps and footer have fixed heights (below), so the modal never changes size; in the dialog's
-    // body, which scrolls where the view is shorter, as a phone's with its keyboard up.
+    // steps have a fixed height and its footer the same room (below), so the modal never changes
+    // size. The body scrolls where the view is shorter, as a phone's with its keyboard up; the
+    // footer stays.
     preferredWidth: 480
     closePolicy: flow.phase === "working" ? Popup.NoAutoClose : Popup.CloseOnEscape
     onOpened: {
@@ -227,7 +228,7 @@ LogosDialog {
             id: stepBody
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredHeight: 441
+            Layout.preferredHeight: 441 + flow.footerSlack
 
             // Input phase — a centred step header, then the step's one concern.
             ColumnLayout {
@@ -510,75 +511,84 @@ LogosDialog {
                 LogosText { Layout.alignment: Qt.AlignHCenter; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: "The accounts were added. Apps can now use them; spending still needs the device."; color: Theme.palette.text }
             }
         }
-
-        // Footer — per phase / step, pinned to the bottom by the fixed-height body above; as tall
-        // while working, when it shows no button.
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.minimumHeight: backButton.implicitHeight
-            spacing: Theme.spacing.small
-
-            // Left: Cancel on the first step, Back after.
-            LogosButton {
-                id: backButton
-                objectName: "addFlowBack"
-                visible: flow.phase === "input"
-                text: flow.step === 0 ? "Cancel" : "Back"
-                enabled: !flow.working && !flow.pairing
-                // A Shell skips the authorise step, so Back from its account list returns to choose.
-                onClicked: {
-                    if (flow.step === 0) flow.close()
-                    else { flow.step = flow.shell && flow.step === 2 ? 0 : flow.step - 1; flow.notice = "" }
-                }
-            }
-            Item { Layout.fillWidth: true }
-
-            // Step 0 → continue to authorise. A Shell has nothing to enter there (it asks on its own
-            // screen), so it goes straight to reading the accounts.
-            LogosButton {
-                objectName: "addFlowContinue"
-                visible: flow.phase === "input" && flow.step === 0
-                text: flow.shell ? "Show accounts" : "Continue"; variant: LogosButton.Variant.Primary
-                enabled: firstIndex.textInput.acceptableInput && (!flow.shell || flow.canPreview)
-                onClicked: {
-                    flow.clearRows()
-                    if (flow.shell) flow.preview(Number(flow.firstIndexText))
-                    else flow.step = 1
-                }
-            }
-            // Step 1 → pair (card needing it) or read the first page.
-            LogosButton {
-                objectName: "addFlowPair"
-                visible: flow.phase === "input" && flow.step === 1 && !flow.shell && flow.needsPairing
-                text: flow.pairing ? "Pairing…" : "Pair"; variant: LogosButton.Variant.Primary
-                enabled: !!pairField.text && !flow.pairing
-                onClicked: flow.doPair(pairField.text)
-            }
-            LogosButton {
-                objectName: "addFlowShow"
-                visible: flow.phase === "input" && flow.step === 1 && (flow.shell || !flow.needsPairing)
-                text: "Show accounts"; variant: LogosButton.Variant.Primary
-                enabled: flow.canPreview
-                onClicked: flow.preview(Number(flow.firstIndexText))
-            }
-            // Step 2 → continue to naming.
-            LogosButton {
-                objectName: "addFlowToNames"
-                visible: flow.phase === "input" && flow.step === 2
-                text: "Continue"; variant: LogosButton.Variant.Primary
-                enabled: flow.selected.length > 0 && !flow.working
-                onClicked: { flow.notice = ""; flow.step = 3 }
-            }
-            // Step 3 → commit.
-            LogosButton {
-                objectName: "addFlowKeep"
-                visible: flow.phase === "input" && flow.step === 3
-                text: "Add " + flow.selected.length + (flow.selected.length === 1 ? " account" : " accounts")
-                variant: LogosButton.Variant.Primary
-                enabled: flow.selected.length > 0 && !flow.working
-                onClicked: flow.keep()
-            }
-            LogosButton { objectName: "addFlowDone"; visible: flow.phase === "success"; text: "Done"; variant: LogosButton.Variant.Primary; onClicked: flow.close() }
-        }
     }
+
+    // The dialog's footer, which stays put while the body scrolls: per phase and step, the way back
+    // on the left and the way on at the right.
+    leftActions: [
+        // Left: Cancel on the first step, Back after.
+        LogosButton {
+            id: backButton
+            objectName: "addFlowBack"
+            visible: flow.phase === "input"
+            text: flow.step === 0 ? "Cancel" : "Back"
+            enabled: !flow.working && !flow.pairing
+            // A Shell skips the authorise step, so Back from its account list returns to choose.
+            onClicked: {
+                if (flow.step === 0) flow.close()
+                else { flow.step = flow.shell && flow.step === 2 ? 0 : flow.step - 1; flow.notice = "" }
+            }
+        }
+    ]
+    rightActions: [
+        // Step 0 → continue to authorise. A Shell has nothing to enter there (it asks on its own
+        // screen), so it goes straight to reading the accounts.
+        LogosButton {
+            objectName: "addFlowContinue"
+            visible: flow.phase === "input" && flow.step === 0
+            text: flow.shell ? "Show accounts" : "Continue"; variant: LogosButton.Variant.Primary
+            enabled: firstIndex.textInput.acceptableInput && (!flow.shell || flow.canPreview)
+            onClicked: {
+                flow.clearRows()
+                if (flow.shell) flow.preview(Number(flow.firstIndexText))
+                else flow.step = 1
+            }
+        },
+        // Step 1 → pair (card needing it) or read the first page.
+        LogosButton {
+            objectName: "addFlowPair"
+            visible: flow.phase === "input" && flow.step === 1 && !flow.shell && flow.needsPairing
+            text: flow.pairing ? "Pairing…" : "Pair"; variant: LogosButton.Variant.Primary
+            enabled: !!pairField.text && !flow.pairing
+            onClicked: flow.doPair(pairField.text)
+        },
+        LogosButton {
+            objectName: "addFlowShow"
+            visible: flow.phase === "input" && flow.step === 1 && (flow.shell || !flow.needsPairing)
+            text: "Show accounts"; variant: LogosButton.Variant.Primary
+            enabled: flow.canPreview
+            onClicked: flow.preview(Number(flow.firstIndexText))
+        },
+        // Step 2 → continue to naming.
+        LogosButton {
+            objectName: "addFlowToNames"
+            visible: flow.phase === "input" && flow.step === 2
+            text: "Continue"; variant: LogosButton.Variant.Primary
+            enabled: flow.selected.length > 0 && !flow.working
+            onClicked: { flow.notice = ""; flow.step = 3 }
+        },
+        // Step 3 → commit.
+        LogosButton {
+            objectName: "addFlowKeep"
+            visible: flow.phase === "input" && flow.step === 3
+            text: "Add " + flow.selected.length + (flow.selected.length === 1 ? " account" : " accounts")
+            variant: LogosButton.Variant.Primary
+            enabled: flow.selected.length > 0 && !flow.working
+            onClicked: flow.keep()
+        },
+        LogosButton { objectName: "addFlowDone"; visible: flow.phase === "success"; text: "Done"; variant: LogosButton.Variant.Primary; onClicked: flow.close() }
+    ]
+    // The footer is a row, or on a phone one row per button, and shows only the buttons a phase
+    // has: the body takes the rows it doesn't show, so the dialog is as tall in every phase.
+    readonly property int footerButtons: {
+        let n = 0
+        for (let i = 0; i < leftActions.length; ++i) if (leftActions[i].visible) ++n
+        for (let i = 0; i < rightActions.length; ++i) if (rightActions[i].visible) ++n
+        return n
+    }
+    function footerRowsHeight(buttons) {
+        const rows = flow.sheet ? buttons : Math.min(buttons, 1)
+        return rows > 0 ? rows * backButton.implicitHeight + (rows - 1) * Theme.spacing.small : 0
+    }
+    readonly property real footerSlack: footerRowsHeight(2) - footerRowsHeight(footerButtons)
 }

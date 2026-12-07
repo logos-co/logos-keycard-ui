@@ -148,9 +148,9 @@ LogosDialog {
 
     title: "" // custom header row below puts the card context on the title line
     // Placed where the app puts it (the view): centred, or a sheet across its bottom when that is
-    // phone-wide. Its steps and footer have fixed heights (below), so the modal is the same size
-    // through input, working, success and failure; in the dialog's body, which scrolls where the
-    // view is shorter, as a phone's with its keyboard up.
+    // phone-wide. Its steps have a fixed height and its footer the same room (below), so the modal
+    // is the same size through input, working, success and failure. The body scrolls where the view
+    // is shorter, as a phone's with its keyboard up; the footer stays.
     preferredWidth: 460
     closePolicy: phase === "working" ? Popup.NoAutoClose : Popup.CloseOnEscape
     onClosed: { clearSecrets(); flow.finished(flow.phase === "success") }
@@ -367,7 +367,7 @@ LogosDialog {
             // A phrase flow (recovery-phrase grid) gets a taller body; taller still where a step needs
             // more, as a recovery-phrase step at a phone's width, so nothing runs over the title line.
             Layout.preferredHeight: Math.max(flow.tall ? 380 : 260, inputPane.implicitHeight, revealCovered.implicitHeight,
-                                             revealShown.implicitHeight, confirmPane.implicitHeight)
+                                             revealShown.implicitHeight, confirmPane.implicitHeight) + flow.footerSlack
 
             // Input: step + description (centred), the one input for this step, and a reserved line.
             ColumnLayout {
@@ -621,60 +621,59 @@ LogosDialog {
             }
         }
 
-        // Footer — per phase, pinned to the bottom by the fixed-height body above: the way back on
-        // the left, the way on at the right; stacked when they don't fit side by side.
-        LogosButtonRow {
-            objectName: "cardFlowFooter"
-            visible: flow.phase !== "error"
-            Layout.fillWidth: true
-            // As tall in every phase: with one button or none (working), and with its two buttons
-            // stacked on a phone.
-            Layout.minimumHeight: stacked ? 2 * nextButton.implicitHeight + Theme.spacing.small : nextButton.implicitHeight
-            stackOnPhone: false
-            leftActions: [
-                LogosButton {
-                    objectName: "cardFlowBack"
-                    visible: flow.phase === "input" || flow.phase === "reveal" || flow.phase === "confirm"
-                    text: flow.phase === "input" ? (flow.idx === 0 ? "Cancel" : "Back")
-                        : flow.phase === "reveal" ? "Cancel" : "Back"
-                    onClicked: {
-                        if (flow.phase === "input") flow.goBack()
-                        else if (flow.phase === "confirm") flow.phase = "reveal"
-                        else flow.close()
-                    }
-                }
-            ]
-            rightActions: [
-                LogosButton {
-                    id: nextButton
-                    objectName: "cardFlowNext"
-                    visible: flow.phase === "input" || (flow.phase === "reveal" && flow.revealed) || flow.phase === "confirm"
-                             || flow.phase === "success"
-                    text: flow.phase === "input" ? (flow.lastStep ? flow.plan.title : "Continue")
-                        : flow.phase === "reveal" ? "Continue" : flow.phase === "confirm" ? "Load onto card" : "Done"
-                    variant: LogosButton.Variant.Primary
-                    enabled: flow.phase === "input" ? flow.stepValid : flow.phase === "confirm" ? flow.confirmValid : true
-                    onClicked: {
-                        if (flow.phase === "input") flow.continueStep()
-                        else if (flow.phase === "reveal") flow.startConfirm()
-                        else if (flow.phase === "confirm") flow.loadGenerated()
-                        else flow.close()
-                    }
-                }
-            ]
-        }
-        // After a failure: Unblock PIN when the PIN is blocked, then Close, both at the end.
-        LogosButtonRow {
-            objectName: "cardFlowErrorFooter"
-            visible: flow.phase === "error"
-            Layout.fillWidth: true
-            Layout.minimumHeight: stacked ? 2 * nextButton.implicitHeight + Theme.spacing.small : nextButton.implicitHeight
-            stackOnPhone: false
-            alignment: Qt.AlignRight
-            rightActions: [
-                LogosButton { objectName: "cardFlowUnblock"; visible: flow.pinBlocked; text: "Unblock PIN"; variant: LogosButton.Variant.Primary; onClicked: flow.startUnblock() },
-                LogosButton { objectName: "cardFlowClose"; text: "Close"; onClicked: flow.close() }
-            ]
-        }
     }
+
+    // The dialog's footer, which stays put while the body scrolls: the way back on the left, the
+    // way on at the right; after a failure, Unblock PIN when the PIN is blocked, then Close, both at
+    // the end.
+    leftActions: [
+        LogosButton {
+            id: backButton
+            objectName: "cardFlowBack"
+            visible: flow.phase === "input" || flow.phase === "reveal" || flow.phase === "confirm"
+            text: flow.phase === "input" ? (flow.idx === 0 ? "Cancel" : "Back")
+                : flow.phase === "reveal" ? "Cancel" : "Back"
+            onClicked: {
+                if (flow.phase === "input") flow.goBack()
+                else if (flow.phase === "confirm") flow.phase = "reveal"
+                else flow.close()
+            }
+        }
+    ]
+    rightActions: [
+        LogosButton {
+            objectName: "cardFlowUnblock"; visible: flow.phase === "error" && flow.pinBlocked
+            text: "Unblock PIN"; variant: LogosButton.Variant.Primary; onClicked: flow.startUnblock()
+        },
+        LogosButton { objectName: "cardFlowClose"; visible: flow.phase === "error"; text: "Close"; onClicked: flow.close() },
+        LogosButton {
+            id: nextButton
+            objectName: "cardFlowNext"
+            visible: flow.phase === "input" || (flow.phase === "reveal" && flow.revealed) || flow.phase === "confirm"
+                     || flow.phase === "success"
+            text: flow.phase === "input" ? (flow.lastStep ? flow.plan.title : "Continue")
+                : flow.phase === "reveal" ? "Continue" : flow.phase === "confirm" ? "Load onto card" : "Done"
+            variant: LogosButton.Variant.Primary
+            enabled: flow.phase === "input" ? flow.stepValid : flow.phase === "confirm" ? flow.confirmValid : true
+            onClicked: {
+                if (flow.phase === "input") flow.continueStep()
+                else if (flow.phase === "reveal") flow.startConfirm()
+                else if (flow.phase === "confirm") flow.loadGenerated()
+                else flow.close()
+            }
+        }
+    ]
+    // The footer is a row, or on a phone one row per button, and shows only the buttons a phase
+    // has: the body takes the rows it doesn't show, so the dialog is as tall in every phase.
+    readonly property int footerButtons: {
+        let n = 0
+        for (let i = 0; i < leftActions.length; ++i) if (leftActions[i].visible) ++n
+        for (let i = 0; i < rightActions.length; ++i) if (rightActions[i].visible) ++n
+        return n
+    }
+    function footerRowsHeight(buttons) {
+        const rows = flow.sheet ? buttons : Math.min(buttons, 1)
+        return rows > 0 ? rows * nextButton.implicitHeight + (rows - 1) * Theme.spacing.small : 0
+    }
+    readonly property real footerSlack: footerRowsHeight(2) - footerRowsHeight(footerButtons)
 }

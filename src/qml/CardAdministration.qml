@@ -399,12 +399,8 @@ ColumnLayout {
                 spacing: Theme.spacing.small
                 LogosText { objectName: "adminBusy"; visible: admin.busy; text: "Working with the card…"; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.palette.textSecondary }
                 LogosText { objectName: "adminResult"; visible: !!admin.message && !admin.busy; text: admin.message; textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: admin.failed ? Theme.palette.error : Theme.palette.text }
-                LogosButtonRow {
-                    Layout.fillWidth: true
-                    stackOnPhone: false
-                    rightActions: [ LogosButton { objectName: "adminClose"; text: admin.busy ? "Working…" : "Close"; enabled: !admin.busy; onClicked: detailsDialog.close() } ]
-                }
             }
+            rightActions: [ LogosButton { objectName: "adminClose"; text: admin.busy ? "Working…" : "Close"; enabled: !admin.busy; onClicked: detailsDialog.close() } ]
         }
         }
     }

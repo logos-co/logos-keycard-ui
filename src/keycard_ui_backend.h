@@ -44,14 +44,14 @@ public:
 
 protected:
     void onContextReady() override;
-    /// The view is closing: an unlock still open is withdrawn first.
+    /// The app is closing: no new work, and the answers and withdrawals already out are waited for.
     LogosShutdown aboutToUnload() override;
 
 private:
     /// Read the newest unlock ask's result, once intents_module has settled it.
     void fetchUnlockResult(const QString &handle);
-    /// Withdraw the unlock ask still open, if any; `done` runs once intents_module has answered.
-    bool withdrawUnlock(std::function<void()> done = {});
+    /// Withdraw the unlock ask still open, if any.
+    bool withdrawUnlock();
     /// intents_module went away, or came back as a new instance: what it held is gone, so an ask
     /// still open will never settle and ends as failed.
     void intentsLost();
@@ -59,6 +59,12 @@ private:
     /// Signer app may have unlocked the wallets all the same, so they are read again.
     void unlockEndedUnknown(const QString &error);
     void setUnlockAsk(const QString &state, const QString &error = QString());
+    /// A call to intents_module an unload must wait for: started, and its callback has run. The
+    /// last one out while closing finishes the unload, once.
+    void holdOne();
+    void releaseOne();
+    /// Closing: no new work. Says so in lastError.
+    bool closing();
     bool offerChecked(QString reader, QString families, QString chain, int account, QString label, QString pin, QString expectedCard);
     /// A new action: the last one's error and notice no longer apply.
     void startAction();
@@ -67,6 +73,10 @@ private:
     void poll();
 
     int m_unlockAsk = 0;
+    // Calls to intents_module out now (see holdOne()).
+    int m_inFlight = 0;
+    bool m_unloading = false;
+    bool m_unloadDone = false;
     // The establishment of intents_module this backend's asks were made on; 0 before the first.
     quint64 m_intentsGeneration = 0;
     QString m_unlockHandle;
