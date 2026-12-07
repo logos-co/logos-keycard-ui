@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import Logos.Controls
+import Logos.Layouts
 import Logos.Theme
 import "errors.js" as Errors
 import "accountkit" as Accounts
@@ -146,12 +147,11 @@ LogosDialog {
     }
 
     title: "" // custom header row below puts the card context on the title line
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min((parent ? parent.width : 600) - 40, 460)
-    // Fixed height so the modal is the same size through input, working, success and failure, and a
-    // tip or an error never resizes it. A phrase flow (recovery-phrase grid) uses a taller box.
-    height: flow.tall ? 500 : 380
+    // Placed where the app puts it (the view): centred, or a sheet across its bottom when that is
+    // phone-wide. Its steps have a fixed height and its footer the same room (below), so the modal
+    // is the same size through input, working, success and failure. The body scrolls where the view
+    // is shorter, as a phone's with its keyboard up; the footer stays.
+    preferredWidth: 460
     closePolicy: phase === "working" ? Popup.NoAutoClose : Popup.CloseOnEscape
     onClosed: { clearSecrets(); flow.finished(flow.phase === "success") }
     onOpened: enterStep(false)
@@ -337,18 +337,21 @@ LogosDialog {
     }
     function startUnblock() { flow.action = "unblock_pin"; flow.begin() }
 
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         spacing: Theme.spacing.medium
 
-        // Title line: the flow name on the left, the card being operated on on the right. Persists.
-        RowLayout {
+        // Title line: the flow name, and the card being operated on beside it, or under it when
+        // narrow. Persists.
+        LogosItemLayout {
+            objectName: "cardFlowTitleLine"
             Layout.fillWidth: true
             spacing: Theme.spacing.small
-            LogosText { text: flow.plan.title; color: Theme.palette.text; font.weight: Theme.typography.weightBold; font.pixelSize: Theme.typography.subtitleText }
-            Item { Layout.fillWidth: true }
-            LogosText {
+            LogosText { text: flow.plan.title; wrapMode: Text.WordWrap; color: Theme.palette.text; font.weight: Theme.typography.weightBold; font.pixelSize: Theme.typography.subtitleText }
+            meta: LogosText {
                 Layout.alignment: Qt.AlignVCenter
-                Layout.maximumWidth: flow.width * 0.5
+                Layout.fillWidth: true
+                Layout.maximumWidth: Math.ceil(implicitWidth)
+                horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight; textFormat: Text.PlainText
                 text: (flow.cardName ? flow.cardName : (flow.card ? flow.shortId(flow.card.adminId) : ""))
                       + (flow.walletId ? "  ·  Wallet " + flow.walletId : "")
@@ -358,19 +361,24 @@ LogosDialog {
 
         // One body of fixed height: every phase lives inside it so the modal never changes size.
         Item {
-            id: body
+            id: stepBody
             Layout.fillWidth: true
             Layout.fillHeight: true
+            // A phrase flow (recovery-phrase grid) gets a taller body; taller still where a step needs
+            // more, as a recovery-phrase step at a phone's width, so nothing runs over the title line.
+            Layout.preferredHeight: Math.max(flow.tall ? 380 : 260, inputPane.implicitHeight, revealCovered.implicitHeight,
+                                             revealShown.implicitHeight, confirmPane.implicitHeight) + flow.footerSlack
 
             // Input: step + description (centred), the one input for this step, and a reserved line.
             ColumnLayout {
+                id: inputPane
                 visible: flow.phase === "input"
                 anchors.centerIn: parent; width: parent.width
                 spacing: Theme.spacing.medium
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Theme.spacing.tiny
-                    LogosText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: "Step " + (flow.idx + 1) + " of " + flow.steps.length; color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
+                    LogosText { objectName: "cardFlowStepNumber"; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: "Step " + (flow.idx + 1) + " of " + flow.steps.length; color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
                     LogosText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: flow.step ? flow.step.title : ""; color: Theme.palette.text; font.weight: Theme.typography.weightBold; font.pixelSize: Theme.typography.subtitleText }
                     LogosText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: flow.step ? flow.step.desc : ""; color: (flow.step && flow.step.warn) ? Theme.palette.error : Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
                 }
@@ -381,6 +389,8 @@ LogosDialog {
                     objectName: "cardFlowPin"
                     visible: flow.isPin
                     Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
                     Layout.topMargin: Theme.spacing.large
                     Layout.bottomMargin: Theme.spacing.large
                     count: flow.count
@@ -395,13 +405,15 @@ LogosDialog {
                 ColumnLayout {
                     visible: flow.isText
                     Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 280
                     Layout.topMargin: Theme.spacing.medium
                     Layout.bottomMargin: Theme.spacing.medium
                     spacing: Theme.spacing.small
                     LogosTextField {
                         id: txt
                         objectName: "cardFlowText"
-                        Layout.preferredWidth: 280
+                        Layout.fillWidth: true
                         readOnly: defChk.visible && defChk.checked
                         placeholderText: flow.step && flow.step.placeholder ? flow.step.placeholder : ""
                         echoMode: (flow.step && flow.step.secret && !(defChk.visible && defChk.checked)) ? TextInput.Password : TextInput.Normal
@@ -411,7 +423,7 @@ LogosDialog {
                         id: defChk
                         objectName: "cardFlowDefault"
                         visible: flow.isText && flow.step && flow.step.defaultValue !== undefined
-                        Layout.maximumWidth: 280
+                        Layout.fillWidth: true
                         text: flow.step && flow.step.defaultLabel ? flow.step.defaultLabel : ""
                         onToggled: txt.text = checked ? flow.step.defaultValue : ""
                     }
@@ -468,7 +480,7 @@ LogosDialog {
                 // One reserved, fixed-height line for an error or a tip, so it never resizes the modal.
                 Item {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: Theme.size.controlMedium
                     LogosText {
                         anchors.fill: parent
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignTop
@@ -524,6 +536,7 @@ LogosDialog {
 
                 // Covered: privacy warning + a Reveal button (no words shown yet).
                 ColumnLayout {
+                    id: revealCovered
                     visible: !flow.revealed
                     anchors.centerIn: parent; width: parent.width - 2 * Theme.spacing.medium
                     spacing: Theme.spacing.small
@@ -535,6 +548,7 @@ LogosDialog {
                 // Revealed: a gray instruction, then the numbered words in three even columns. The
                 // block is centred in the modal; a long (24-word) phrase scrolls within a cap.
                 ColumnLayout {
+                    id: revealShown
                     visible: flow.revealed
                     anchors.centerIn: parent
                     width: parent.width
@@ -575,6 +589,7 @@ LogosDialog {
             // Confirm (Create): re-enter a few words to prove the phrase was written down. The group is
             // centred; a wrong word shows an error once the field loses focus.
             ColumnLayout {
+                id: confirmPane
                 visible: flow.phase === "confirm"
                 anchors.centerIn: parent
                 width: parent.width - 2 * Theme.spacing.medium
@@ -583,58 +598,82 @@ LogosDialog {
                 LogosText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: "Enter these words from your recovery phrase to confirm you wrote it down."; color: Theme.palette.textSecondary; font.pixelSize: Theme.typography.secondaryText }
                 ColumnLayout {
                     Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 260
                     Layout.topMargin: Theme.spacing.medium
                     spacing: Theme.spacing.small
-                    RowLayout { spacing: Theme.spacing.small
+                    RowLayout { spacing: Theme.spacing.small; Layout.fillWidth: true
                         LogosText { Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight; text: "#" + ((flow.confirmPos[0] || 0) + 1); color: Theme.palette.textSecondary }
-                        ColumnLayout { spacing: 2
-                            LogosTextField { id: cw0; Layout.preferredWidth: 220; placeholderText: "type word" }
+                        ColumnLayout { spacing: 2; Layout.fillWidth: true
+                            LogosTextField { id: cw0; Layout.fillWidth: true; placeholderText: "type word" }
                             LogosText { visible: cw0.text.trim().length > 0 && !cw0.textInput.activeFocus && cw0.text.trim().toLowerCase() !== (flow.seedList[flow.confirmPos[0]] || ""); text: "That is not word #" + ((flow.confirmPos[0] || 0) + 1); color: Theme.palette.error; font.pixelSize: Theme.typography.secondaryText } } }
-                    RowLayout { spacing: Theme.spacing.small
+                    RowLayout { spacing: Theme.spacing.small; Layout.fillWidth: true
                         LogosText { Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight; text: "#" + ((flow.confirmPos[1] || 0) + 1); color: Theme.palette.textSecondary }
-                        ColumnLayout { spacing: 2
-                            LogosTextField { id: cw1; Layout.preferredWidth: 220; placeholderText: "type word" }
+                        ColumnLayout { spacing: 2; Layout.fillWidth: true
+                            LogosTextField { id: cw1; Layout.fillWidth: true; placeholderText: "type word" }
                             LogosText { visible: cw1.text.trim().length > 0 && !cw1.textInput.activeFocus && cw1.text.trim().toLowerCase() !== (flow.seedList[flow.confirmPos[1]] || ""); text: "That is not word #" + ((flow.confirmPos[1] || 0) + 1); color: Theme.palette.error; font.pixelSize: Theme.typography.secondaryText } } }
-                    RowLayout { spacing: Theme.spacing.small
+                    RowLayout { spacing: Theme.spacing.small; Layout.fillWidth: true
                         LogosText { Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight; text: "#" + ((flow.confirmPos[2] || 0) + 1); color: Theme.palette.textSecondary }
-                        ColumnLayout { spacing: 2
-                            LogosTextField { id: cw2; Layout.preferredWidth: 220; placeholderText: "type word" }
+                        ColumnLayout { spacing: 2; Layout.fillWidth: true
+                            LogosTextField { id: cw2; Layout.fillWidth: true; placeholderText: "type word" }
                             LogosText { visible: cw2.text.trim().length > 0 && !cw2.textInput.activeFocus && cw2.text.trim().toLowerCase() !== (flow.seedList[flow.confirmPos[2]] || ""); text: "That is not word #" + ((flow.confirmPos[2] || 0) + 1); color: Theme.palette.error; font.pixelSize: Theme.typography.secondaryText } } }
                 }
             }
         }
 
-        // Footer — per phase, pinned to the bottom by the fixed-height body above.
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.spacing.small
-            LogosButton { visible: flow.phase === "input"; text: flow.idx === 0 ? "Cancel" : "Back"; onClicked: flow.goBack() }
-            LogosButton { visible: flow.phase === "reveal"; text: "Cancel"; onClicked: flow.close() }
-            LogosButton { visible: flow.phase === "confirm"; text: "Back"; onClicked: { flow.phase = "reveal" } }
-            Item { Layout.fillWidth: true }
-            LogosButton {
-                visible: flow.phase === "input"
-                text: flow.lastStep ? flow.plan.title : "Continue"
-                variant: LogosButton.Variant.Primary
-                enabled: flow.stepValid
-                onClicked: flow.continueStep()
-            }
-            LogosButton {
-                visible: flow.phase === "reveal" && flow.revealed
-                text: "Continue"
-                variant: LogosButton.Variant.Primary
-                onClicked: flow.startConfirm()
-            }
-            LogosButton {
-                visible: flow.phase === "confirm"
-                text: "Load onto card"
-                variant: LogosButton.Variant.Primary
-                enabled: flow.confirmValid
-                onClicked: flow.loadGenerated()
-            }
-            LogosButton { visible: flow.phase === "success"; text: "Done"; variant: LogosButton.Variant.Primary; onClicked: flow.close() }
-            LogosButton { visible: flow.phase === "error" && flow.pinBlocked; text: "Unblock PIN"; variant: LogosButton.Variant.Primary; onClicked: flow.startUnblock() }
-            LogosButton { visible: flow.phase === "error"; text: "Close"; onClicked: flow.close() }
-        }
     }
+
+    // The dialog's footer, which stays put while the body scrolls: the way back on the left, the
+    // way on at the right; after a failure, Unblock PIN when the PIN is blocked, then Close, both at
+    // the end.
+    leftActions: [
+        LogosButton {
+            id: backButton
+            objectName: "cardFlowBack"
+            visible: flow.phase === "input" || flow.phase === "reveal" || flow.phase === "confirm"
+            text: flow.phase === "input" ? (flow.idx === 0 ? "Cancel" : "Back")
+                : flow.phase === "reveal" ? "Cancel" : "Back"
+            onClicked: {
+                if (flow.phase === "input") flow.goBack()
+                else if (flow.phase === "confirm") flow.phase = "reveal"
+                else flow.close()
+            }
+        }
+    ]
+    rightActions: [
+        LogosButton {
+            objectName: "cardFlowUnblock"; visible: flow.phase === "error" && flow.pinBlocked
+            text: "Unblock PIN"; variant: LogosButton.Variant.Primary; onClicked: flow.startUnblock()
+        },
+        LogosButton { objectName: "cardFlowClose"; visible: flow.phase === "error"; text: "Close"; onClicked: flow.close() },
+        LogosButton {
+            id: nextButton
+            objectName: "cardFlowNext"
+            visible: flow.phase === "input" || (flow.phase === "reveal" && flow.revealed) || flow.phase === "confirm"
+                     || flow.phase === "success"
+            text: flow.phase === "input" ? (flow.lastStep ? flow.plan.title : "Continue")
+                : flow.phase === "reveal" ? "Continue" : flow.phase === "confirm" ? "Load onto card" : "Done"
+            variant: LogosButton.Variant.Primary
+            enabled: flow.phase === "input" ? flow.stepValid : flow.phase === "confirm" ? flow.confirmValid : true
+            onClicked: {
+                if (flow.phase === "input") flow.continueStep()
+                else if (flow.phase === "reveal") flow.startConfirm()
+                else if (flow.phase === "confirm") flow.loadGenerated()
+                else flow.close()
+            }
+        }
+    ]
+    // The footer is a row, or on a phone one row per button, and shows only the buttons a phase
+    // has: the body takes the rows it doesn't show, so the dialog is as tall in every phase.
+    readonly property int footerButtons: {
+        let n = 0
+        for (let i = 0; i < leftActions.length; ++i) if (leftActions[i].visible) ++n
+        for (let i = 0; i < rightActions.length; ++i) if (rightActions[i].visible) ++n
+        return n
+    }
+    function footerRowsHeight(buttons) {
+        const rows = flow.sheet ? buttons : Math.min(buttons, 1)
+        return rows > 0 ? rows * nextButton.implicitHeight + (rows - 1) * Theme.spacing.small : 0
+    }
+    readonly property real footerSlack: footerRowsHeight(2) - footerRowsHeight(footerButtons)
 }

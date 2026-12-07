@@ -44,10 +44,34 @@ use another previously identified Shell connection for the same wallet.
 
 Each wallet's accounts are sealed under a key the Signer app releases once the person unlocks
 that wallet there. Until then the wallet shows as **Locked**, with no accounts, and its **Unlock**
-raises `wallets.unlock` to open the Signer app.
+asks for `wallets.unlock` to open the Signer app.
 
 It also answers `evm.accounts.manage`, so another app's **Manage accounts** can open it as well as
 the keystore's app.
+
+### Backend and intents
+
+The backend runs as the core module `keycard_ui_backend` (`"backend": "module"`), not in ui-host.
+It keeps no files of its own: cards, pairings, trust and accounts stay in `keycard_module` and
+`keycard_shell_module`. The modules it calls see `keycard_ui_backend` as the caller. Card
+administration (`administer`, which also reads a card's name and PIN and PUK tries) needs a
+`keycard_module` that admits `keycard_ui_backend`: 0.2.0 admits only `keycard_ui` and refuses
+those calls.
+
+Intents go through the backend and `intents_module` only; the view makes no intent calls, and CI
+fails if `src/qml` uses Basecamp's QML intent path (`logos.request(`, `logos.respond(`,
+`onIntentRequested`). `evm.accounts.manage` is a hand-off, answered on arrival by the backend's
+`deliver()`; one taken just before the app closes is still answered, as the close waits for every
+answer and withdrawal already on its way, and starts nothing new. **Unlock** asks for `wallets.unlock` from the backend (`askUnlock()`); once the Signer
+app has met it, the backend reads the wallets again; so it does when the ask ends with neither a
+yes nor a no (a timeout or a failure may cover an unlock the Signer app made), and it never asks
+again by itself. A newer Unlock withdraws the ask still open, and so does closing the app; closing
+it before `intents_module` has answered the ask waits for that answer, then withdraws what it took.
+One open when `intents_module` restarts ends as failed, as the restart takes it, and so does one it
+doesn't answer at all: no answer is not a no. The view gets each step in `unlockAskJson` and shows
+it: waiting for the Signer app, not sent, or not known to have finished. So this app needs a Signer
+app that answers `wallets.unlock` through its backend, and reaches only apps that ask for
+`evm.accounts.manage` from theirs.
 
 Unsigned applet 4.0 cards still require explicit review of their identity and the existing
 counterfeit warning before they can be trusted. A card used in a reader has no trusted display:
@@ -55,6 +79,37 @@ the transaction must be checked in the signer app before its PIN is entered.
 
 Build with `ws build logos-keycard-ui --auto-local`. The runtime dependencies must be built
 from matching source when using the wallet grouping APIs added in this change.
+
+Tests, which need no card:
+
+```bash
+nix run .#ui-tests                                   # tests/*.mjs in Basecamp, beside
+                                                     # tests/fixtures/intent-probe, with a
+                                                     # simulated Keycard and an emulated Shell
+nix build .#checks.<system>.intent-provider          # the backend answers the hand-off and
+                                                     # asks for wallets.unlock
+nix build .#checks.<system>.dev-deps                 # ui-dev and ui-dev-portable name
+                                                     # keystore_module, each its own .lgx
+nix build .#checks.<system>.unlock-end               # how an unlock that ended with a no
+                                                     # is shown (tests/unit)
+```
+
+`tests/backend-module.mjs` checks that `keycard_module` lets the backend administer a card: the
+pinned one admits `keycard_ui_backend` (logos-keycard-module#22); the released 0.2.0 refuses it.
+
+Components a person can't reach on one simulated card, such as the trust review with two
+unverified cards, have QML tests of their own, run with the design system Basecamp 0.4.0 pins:
+
+```bash
+qmltestrunner -input tests/qml -import <logos-design-system>/src/qml
+```
+
+CI runs all of these: the flake checks, the QML tests and `nix run .#ui-tests` (on Linux).
+
+`tests/upstream-blocked.mjs` runs only with `KEYCARD_UPSTREAM_TESTS=1`: it fails until
+logos-account-kit's `WalletCard` lets a device strip's action move under its text at a phone's
+width (then `scripts/vendor.sh` from the kit, here). Dev runs, `ui-dev-portable` too, name `keystore_module` themselves (see
+`flake.nix`) until `signer_manager_module`'s flake exports its config.
 
 Licensed under MIT or Apache-2.0.
 

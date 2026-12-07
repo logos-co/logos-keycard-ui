@@ -1,0 +1,14 @@
+// Test fixture: asks intents_module for an intent and publishes what came back, and answers
+// wallets.unlock in the Signer app's place.
+class KeycardIntentProbe
+{
+    // `paramsJson` is a JSON object.
+    SLOT(void ask(QString intent, QString paramsJson))
+    // The latest request's outcome: "asking", "waiting", "ok", "error: <code>" or "refused: <why>".
+    PROP(QString outcome="" READONLY)
+
+    // The wallets.unlock deliveries so far: `{ count, intent, params, requester }`, the newest's.
+    PROP(QString deliveredJson="{}" READONLY)
+    // Answer the newest delivery, as the Signer app does once the person has decided.
+    SLOT(void answer(bool ok, QString error))
+}
