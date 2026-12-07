@@ -37,6 +37,7 @@ public:
 
     /// intents_module's delivery of `evm.accounts.manage` (the generated glue lets no one else
     /// call it). A hand-off: being brought here is the whole request, so it is answered on arrival.
+    /// Refused once the unload is done (m_unloadDone).
     QString deliver(const QString &dispatch, const QString &intent, const QString &paramsJson,
                     const QString &requester);
 
@@ -76,6 +77,7 @@ private:
     // Calls to intents_module out now (see holdOne()).
     int m_inFlight = 0;
     bool m_unloading = false;
+    // Set on a Synchronous return from aboutToUnload(), or right before the one unloadFinished().
     bool m_unloadDone = false;
     // The establishment of intents_module this backend's asks were made on; 0 before the first.
     quint64 m_intentsGeneration = 0;

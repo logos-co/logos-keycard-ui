@@ -99,9 +99,14 @@
           methods=$(lm methods "$plugin" --json | jq -c '[.[].name]')
           test "$methods" = '["view_endpoint","deliver"]' \
             || { echo "FAIL: the backend module's methods are $methods"; exit 1; }
-          if grep -aq "has no QString deliver" "$plugin"; then
-            echo "FAIL: KeycardUiBackend has no deliver(), so every delivery is refused"; exit 1
-          fi
+          # grep: 0 found, 1 clean, anything else an error, which proves nothing.
+          rc=0
+          grep -aq "has no QString deliver" "$plugin" || rc=$?
+          case $rc in
+            0) echo "FAIL: KeycardUiBackend has no deliver(), so every delivery is refused"; exit 1 ;;
+            1) ;;
+            *) echo "FAIL: grep failed ($rc), so the plugin wasn't checked"; exit 1 ;;
+          esac
           echo "PASS: the backend module hands deliveries to KeycardUiBackend::deliver()"
           jq -e '.provides | any(.intent == "evm.accounts.manage" and .handoff == true)' \
             ${built}/lib/keycard_ui_backend/metadata.json > /dev/null \
@@ -113,6 +118,22 @@
           echo "PASS: the backend's metadata.json asks for wallets.unlock"
           touch $out
         '';
+
+      # tests/backend: KeycardUiBackend itself against fakes of the SDK the builder generates:
+      # deliver() and the unload.
+      backendTests = system:
+        let pkgs = pkgsFor system;
+        in pkgs.stdenv.mkDerivation {
+          name = "keycard-ui-backend-tests";
+          src = ./.;
+          nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+          buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtremoteobjects ];
+          dontWrapQtApps = true;
+          cmakeDir = "../tests/backend";
+          doCheck = true;
+          checkPhase = "./unload_test";
+          installPhase = "touch $out";
+        };
     in
     app // {
       # Dev and test outputs for the hosts the tests run on; Windows is a cross target only.
@@ -158,6 +179,7 @@
         else checks // {
           dev-deps = devDeps system;
           intent-provider = intentProvider system;
+          backend-tests = backendTests system;
           # How an unlock intents_module settled with a no is shown (src/unlock_end.h).
           unlock-end = (pkgsFor system).runCommandCC "keycard-ui-unlock-end" { } ''
             $CXX -std=c++17 -Wall -Werror -I ${./src} ${./tests/unit/unlock_end_test.cpp} -o test

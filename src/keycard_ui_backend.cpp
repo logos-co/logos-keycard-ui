@@ -165,6 +165,12 @@ QString KeycardUiBackend::deliver(const QString &dispatch, const QString &intent
 {
     if (intent != QLatin1String(kManageIntent) || !isContextReady())
         return QStringLiteral("{\"ok\":false}");
+    // The unload is done: the host may tear this backend down before an answer goes out.
+    if (m_unloadDone) {
+        qWarning().noquote() << QStringLiteral("keycard_ui: the app has closed; evm.accounts.manage %1 "
+                                               "is refused").arg(dispatch);
+        return QStringLiteral("{\"ok\":false}");
+    }
     qInfo().noquote() << "keycard_ui: evm.accounts.manage for" << requester;
     // Answered from the event loop, once intents_module has this delivery's reply. Taken from here
     // until the answer's call has run, closing too: an unload waits for it (aboutToUnload()).
@@ -329,8 +335,11 @@ LogosShutdown KeycardUiBackend::aboutToUnload()
     // (withdrawn then, if it took it), and the open ask's withdrawal. Each call has its Timeout.
     m_unloading = true;
     m_poll.stop();
+    // Held through the withdrawal: one answered before cancelAsync() returns (the generated client
+    // does, with no transport) leaves the finish to the Synchronous return below.
+    holdOne();
     withdrawUnlock();
-    if (m_inFlight == 0) {
+    if (--m_inFlight == 0) {
         m_unloadDone = true;
         return LogosShutdown::Synchronous;
     }
