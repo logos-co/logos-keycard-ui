@@ -99,9 +99,14 @@
           methods=$(lm methods "$plugin" --json | jq -c '[.[].name]')
           test "$methods" = '["view_endpoint","deliver"]' \
             || { echo "FAIL: the backend module's methods are $methods"; exit 1; }
-          if grep -aq "has no QString deliver" "$plugin"; then
-            echo "FAIL: KeycardUiBackend has no deliver(), so every delivery is refused"; exit 1
-          fi
+          # grep: 0 found, 1 clean, anything else an error, which proves nothing.
+          rc=0
+          grep -aq "has no QString deliver" "$plugin" || rc=$?
+          case $rc in
+            0) echo "FAIL: KeycardUiBackend has no deliver(), so every delivery is refused"; exit 1 ;;
+            1) ;;
+            *) echo "FAIL: grep failed ($rc), so the plugin wasn't checked"; exit 1 ;;
+          esac
           echo "PASS: the backend module hands deliveries to KeycardUiBackend::deliver()"
           jq -e '.provides | any(.intent == "evm.accounts.manage" and .handoff == true)' \
             ${built}/lib/keycard_ui_backend/metadata.json > /dev/null \
