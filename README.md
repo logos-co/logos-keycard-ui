@@ -62,7 +62,8 @@ Intents go through the backend and `intents_module` only; the view makes no inte
 fails if `src/qml` uses Basecamp's QML intent path (`logos.request(`, `logos.respond(`,
 `onIntentRequested`). `evm.accounts.manage` is a hand-off, answered on arrival by the backend's
 `deliver()`; one taken just before the app closes is still answered, as the close waits for every
-answer and withdrawal already on its way, and starts nothing new. **Unlock** asks for `wallets.unlock` from the backend (`askUnlock()`); once the Signer
+answer and withdrawal already on its way, and starts nothing new. Once the close is done, a delivery
+is refused and logged: the host may tear the backend down before an answer goes out. **Unlock** asks for `wallets.unlock` from the backend (`askUnlock()`); once the Signer
 app has met it, the backend reads the wallets again; so it does when the ask ends with neither a
 yes nor a no (a timeout or a failure may cover an unlock the Signer app made), and it never asks
 again by itself. A newer Unlock withdraws the ask still open, and so does closing the app; closing
@@ -92,6 +93,8 @@ nix build .#checks.<system>.dev-deps                 # ui-dev and ui-dev-portabl
                                                      # keystore_module, each its own .lgx
 nix build .#checks.<system>.unlock-end               # how an unlock that ended with a no
                                                      # is shown (tests/unit)
+nix build .#checks.<system>.backend-tests            # deliver() and the close, the real
+                                                     # backend on fake modules (tests/backend)
 ```
 
 `tests/backend-module.mjs` checks that `keycard_module` lets the backend administer a card: the

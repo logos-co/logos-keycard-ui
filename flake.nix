@@ -113,6 +113,22 @@
           echo "PASS: the backend's metadata.json asks for wallets.unlock"
           touch $out
         '';
+
+      # tests/backend: KeycardUiBackend itself against fakes of the SDK the builder generates:
+      # deliver() and the unload.
+      backendTests = system:
+        let pkgs = pkgsFor system;
+        in pkgs.stdenv.mkDerivation {
+          name = "keycard-ui-backend-tests";
+          src = ./.;
+          nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+          buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtremoteobjects ];
+          dontWrapQtApps = true;
+          cmakeDir = "../tests/backend";
+          doCheck = true;
+          checkPhase = "./unload_test";
+          installPhase = "touch $out";
+        };
     in
     app // {
       # Dev and test outputs for the hosts the tests run on; Windows is a cross target only.
@@ -158,6 +174,7 @@
         else checks // {
           dev-deps = devDeps system;
           intent-provider = intentProvider system;
+          backend-tests = backendTests system;
           # How an unlock intents_module settled with a no is shown (src/unlock_end.h).
           unlock-end = (pkgsFor system).runCommandCC "keycard-ui-unlock-end" { } ''
             $CXX -std=c++17 -Wall -Werror -I ${./src} ${./tests/unit/unlock_end_test.cpp} -o test
