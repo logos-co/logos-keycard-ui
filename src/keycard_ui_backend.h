@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -33,10 +35,30 @@ public:
     bool trustCard(QString reader, QString identity) override;
     bool forgetCard(QString identity) override;
 
+    /// intents_module's delivery of `evm.accounts.manage` (the generated glue lets no one else
+    /// call it). A hand-off: being brought here is the whole request, so it is answered on arrival.
+    QString deliver(const QString &dispatch, const QString &intent, const QString &paramsJson,
+                    const QString &requester);
+
+    void askUnlock() override;
+
 protected:
     void onContextReady() override;
+    /// The view is closing: an unlock still open is withdrawn first.
+    LogosShutdown aboutToUnload() override;
 
 private:
+    /// Read the newest unlock ask's result, once intents_module has settled it.
+    void fetchUnlockResult(const QString &handle);
+    /// Withdraw the unlock ask still open, if any; `done` runs once intents_module has answered.
+    bool withdrawUnlock(std::function<void()> done = {});
+    /// intents_module went away, or came back as a new instance: what it held is gone, so an ask
+    /// still open will never settle and ends as failed.
+    void intentsLost();
+    /// The unlock ask ended with neither a yes nor a no (a timeout, a failure, a restart): the
+    /// Signer app may have unlocked the wallets all the same, so they are read again.
+    void unlockEndedUnknown(const QString &error);
+    void setUnlockAsk(const QString &state, const QString &error = QString());
     bool offerChecked(QString reader, QString families, QString chain, int account, QString label, QString pin, QString expectedCard);
     /// A new action: the last one's error and notice no longer apply.
     void startAction();
@@ -44,6 +66,11 @@ private:
     bool ok(const QJsonObject &reply, const QString &context);
     void poll();
 
+    int m_unlockAsk = 0;
+    // The establishment of intents_module this backend's asks were made on; 0 before the first.
+    quint64 m_intentsGeneration = 0;
+    QString m_unlockHandle;
+    QString m_unlockReceipt;
     QString m_job;
     bool m_shellJob = false;
     bool m_preview = false;

@@ -44,12 +44,12 @@ use another previously identified Shell connection for the same wallet.
 
 Each wallet's accounts are sealed under a key the Signer app releases once the person unlocks
 that wallet there. Until then the wallet shows as **Locked**, with no accounts, and its **Unlock**
-raises `wallets.unlock` to open the Signer app.
+asks for `wallets.unlock` to open the Signer app.
 
 It also answers `evm.accounts.manage`, so another app's **Manage accounts** can open it as well as
 the keystore's app.
 
-### Backend
+### Backend and intents
 
 The backend runs as the core module `keycard_ui_backend` (`"backend": "module"`), not in ui-host.
 It keeps no files of its own: cards, pairings, trust and accounts stay in `keycard_module` and
@@ -57,6 +57,18 @@ It keeps no files of its own: cards, pairings, trust and accounts stay in `keyca
 administration (`administer`, which also reads a card's name and PIN and PUK tries) needs a
 `keycard_module` that admits `keycard_ui_backend`: 0.2.0 admits only `keycard_ui` and refuses
 those calls.
+
+Intents go through the backend and `intents_module` only; the view makes no intent calls, and CI
+fails if `src/qml` uses Basecamp's QML intent path (`logos.request(`, `logos.respond(`,
+`onIntentRequested`). `evm.accounts.manage` is a hand-off, answered on arrival by the backend's
+`deliver()`. **Unlock** asks for `wallets.unlock` from the backend (`askUnlock()`); once the Signer
+app has met it, the backend reads the wallets again; so it does when the ask ends with neither a
+yes nor a no (a timeout or a failure may cover an unlock the Signer app made), and it never asks
+again by itself. A newer Unlock withdraws the ask still open, and so does closing the app; one open
+when `intents_module` restarts ends as failed, as the restart takes it. The view gets each step in
+`unlockAskJson`. So this app needs a Signer
+app that answers `wallets.unlock` through its backend, and reaches only apps that ask for
+`evm.accounts.manage` from theirs.
 
 Unsigned applet 4.0 cards still require explicit review of their identity and the existing
 counterfeit warning before they can be trusted. A card used in a reader has no trusted display:
@@ -68,8 +80,11 @@ from matching source when using the wallet grouping APIs added in this change.
 Tests, which need no card:
 
 ```bash
-nix run .#ui-tests                                   # tests/*.mjs in Basecamp, with a
+nix run .#ui-tests                                   # tests/*.mjs in Basecamp, beside
+                                                     # tests/fixtures/intent-probe, with a
                                                      # simulated Keycard and an emulated Shell
+nix build .#checks.<system>.intent-provider          # the backend answers the hand-off and
+                                                     # asks for wallets.unlock
 nix build .#checks.<system>.dev-deps                 # ui-dev and ui-dev-portable name
                                                      # keystore_module, each its own .lgx
 ```

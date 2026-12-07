@@ -1,5 +1,6 @@
 #include "keycard_ui_backend.h"
 
+#include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
@@ -84,6 +85,16 @@ QJsonArray mergeWallets(const QJsonArray &reader, const QJsonArray &shell) {
     QJsonArray result; for (const auto &g : groups) result.append(g); return result;
 }
 
+// The intent this app provides and the one it asks for (metadata.json `provides`, `uses`), and
+// intents_module's budget for an answer: it takes one at once.
+constexpr auto kManageIntent = "evm.accounts.manage";
+constexpr auto kUnlockIntent = "wallets.unlock";
+constexpr int kIntentCallMs = 10000;
+// Within the time logos_host gives a closing module to finish.
+constexpr int kUnloadCallMs = 2000;
+
+QString intentsModule() { return QStringLiteral("intents_module"); }
+
 // Overwrite a secret's copy once it has been sent; Qt keeps no promise beyond that.
 void wipe(QString &s)
 {
@@ -125,9 +136,164 @@ void KeycardUiBackend::onContextReady()
     modules().keycard_shell_module.onSigner_changed([this](auto) {
         QTimer::singleShot(0, this, [this] { refresh(); });
     });
+    // A request settled: every module hears it, so only the newest unlock ask's handle is read.
+    modules().bind_intents(intentsModule()).onSettled([this](const QString &handle) {
+        QTimer::singleShot(0, this, [this, handle] { fetchUnlockResult(handle); });
+    });
+    // intents_module keeps no request across a restart: lost, or back at a new generation, the
+    // ask open on the old one can't settle (its README's "Restarts").
+    modules().bind_intents(intentsModule()).onSubscriptionStatus(
+        [this](logos::SubStatus status, std::uint64_t generation) {
+            QMetaObject::invokeMethod(this, [this, status, generation] {
+                const bool back = status == logos::SubStatus::Armed;
+                const bool renewed = back && m_intentsGeneration != 0 && generation != m_intentsGeneration;
+                if (back)
+                    m_intentsGeneration = generation;
+                if (renewed || status == logos::SubStatus::Lost || status == logos::SubStatus::Abandoned)
+                    intentsLost();
+            }, Qt::QueuedConnection);
+        });
     m_poll.setInterval(500);
     QObject::connect(&m_poll, &QTimer::timeout, this, [this] { poll(); });
     refresh();
+}
+
+QString KeycardUiBackend::deliver(const QString &dispatch, const QString &intent,
+                                  const QString &, const QString &requester)
+{
+    if (intent != QLatin1String(kManageIntent) || !isContextReady())
+        return QStringLiteral("{\"ok\":false}");
+    qInfo().noquote() << "keycard_ui: evm.accounts.manage for" << requester;
+    // Answered from the event loop, once intents_module has this delivery's reply.
+    QTimer::singleShot(0, this, [this, dispatch] {
+        modules().bind_intents(QStringLiteral("intents_module"))
+            .respondAsync(dispatch, true, QStringLiteral("{}"), QString(),
+                          [](const QString &reply) {
+                              if (!parseObject(reply).value(QStringLiteral("ok")).toBool())
+                                  qWarning().noquote() << "keycard_ui: intents_module did not "
+                                                          "take the answer:" << reply;
+                          },
+                          Timeout(kIntentCallMs));
+    });
+    return QStringLiteral("{\"ok\":true}");
+}
+
+void KeycardUiBackend::askUnlock()
+{
+    withdrawUnlock();
+    const int ask = ++m_unlockAsk;
+    setUnlockAsk(QStringLiteral("asking"));
+    if (!isContextReady()) {
+        setUnlockAsk(QStringLiteral("refused"), QStringLiteral("unavailable"));
+        return;
+    }
+    modules().bind_intents(intentsModule()).requestAsyncResult(QLatin1String(kUnlockIntent),
+        QStringLiteral("{}"),
+        [this, ask](logos::AsyncResult<QString> reply) {
+            const QJsonObject r = parseObject(reply.value);
+            const bool taken = reply.ok() && r.value(QStringLiteral("ok")).toBool();
+            const QString handle = r.value(QStringLiteral("handle")).toString();
+            const QString receipt = r.value(QStringLiteral("receipt")).toString();
+            if (ask != m_unlockAsk) {
+                // A newer ask replaced it before intents_module answered: withdraw it too.
+                if (taken)
+                    modules().bind_intents(intentsModule())
+                        .cancelAsync(handle, receipt, [](const QString &) {}, Timeout(kIntentCallMs));
+                return;
+            }
+            if (!taken) {
+                const QString error = r.value(QStringLiteral("error")).toString();
+                setUnlockAsk(QStringLiteral("refused"), error.isEmpty() ? QStringLiteral("failed") : error);
+                return;
+            }
+            m_unlockHandle = handle;
+            m_unlockReceipt = receipt;
+            setUnlockAsk(QStringLiteral("waiting"));
+            fetchUnlockResult(handle);   // it may have settled before this reply
+        },
+        Timeout(kIntentCallMs));
+}
+
+void KeycardUiBackend::fetchUnlockResult(const QString &handle)
+{
+    if (handle.isEmpty() || handle != m_unlockHandle || !isContextReady())
+        return;
+    modules().bind_intents(intentsModule()).resultAsyncResult(handle, m_unlockReceipt,
+        [this, handle](logos::AsyncResult<QString> reply) {
+            // Withdrawn, replaced or already read meanwhile: this one has had its outcome.
+            if (handle != m_unlockHandle)
+                return;
+            const QJsonObject r = parseObject(reply.value);
+            const bool read = reply.ok() && r.value(QStringLiteral("ok")).toBool();
+            if (read && r.value(QStringLiteral("state")).toString() != QStringLiteral("settled"))
+                return;   // still open: settled() comes later
+            if (!read) {
+                // intents_module lost it (a restart answers unknown_handle) or didn't answer.
+                const QString error = r.value(QStringLiteral("error")).toString();
+                withdrawUnlock();
+                unlockEndedUnknown(error.isEmpty() ? QStringLiteral("failed") : error);
+                return;
+            }
+            m_unlockHandle.clear();
+            m_unlockReceipt.clear();
+            const QJsonObject result = r.value(QStringLiteral("result")).toObject();
+            if (result.value(QStringLiteral("ok")).toBool()) {
+                qInfo().noquote() << "keycard_ui: wallets.unlock is met; reading the wallets again";
+                setUnlockAsk(QStringLiteral("ok"));
+                refresh();
+                return;
+            }
+            const QString error = result.value(QStringLiteral("error")).toString();
+            if (error == QStringLiteral("cancelled"))
+                setUnlockAsk(error, error);
+            else
+                unlockEndedUnknown(error.isEmpty() ? QStringLiteral("failed") : error);
+        },
+        Timeout(kIntentCallMs));
+}
+
+void KeycardUiBackend::unlockEndedUnknown(const QString &error)
+{
+    setUnlockAsk(QStringLiteral("error"), error);
+    qInfo().noquote() << QStringLiteral("keycard_ui: wallets.unlock ended as %1, which may cover an "
+                                        "unlock; reading the wallets again").arg(error);
+    refresh();
+}
+
+bool KeycardUiBackend::withdrawUnlock(std::function<void()> done)
+{
+    if (m_unlockHandle.isEmpty() || !isContextReady())
+        return false;
+    // The provider isn't told: what it shows stays up, and its answer is dropped.
+    modules().bind_intents(intentsModule()).cancelAsync(m_unlockHandle, m_unlockReceipt,
+        [done](const QString &) { if (done) done(); }, Timeout(done ? kUnloadCallMs : kIntentCallMs));
+    m_unlockHandle.clear();
+    m_unlockReceipt.clear();
+    return true;
+}
+
+void KeycardUiBackend::intentsLost()
+{
+    if (m_unlockHandle.isEmpty())
+        return;
+    qInfo().noquote() << "keycard_ui: intents_module restarted; the open wallets.unlock ask ends as failed";
+    m_unlockHandle.clear();
+    m_unlockReceipt.clear();
+    unlockEndedUnknown(QStringLiteral("failed"));
+}
+
+void KeycardUiBackend::setUnlockAsk(const QString &state, const QString &error)
+{
+    QJsonObject o{ { QStringLiteral("ask"), m_unlockAsk }, { QStringLiteral("state"), state } };
+    if (!error.isEmpty())
+        o.insert(QStringLiteral("error"), error);
+    setUnlockAskJson(text(o));
+}
+
+LogosShutdown KeycardUiBackend::aboutToUnload()
+{
+    return withdrawUnlock([this] { unloadFinished(); }) ? LogosShutdown::Asynchronous
+                                                        : LogosShutdown::Synchronous;
 }
 
 bool KeycardUiBackend::refresh()
