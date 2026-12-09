@@ -37,8 +37,8 @@ sections:
       - title: "The Keycard module and its simulator"
         run: |
           set -eu
-          nix build 'github:logos-co/logos-keycard-module/e36717ff81e5cec0fa7debfca836940138d4fe51#install' --no-write-lock-file -o result-module
-          nix build 'github:logos-co/logos-keycard-module/e36717ff81e5cec0fa7debfca836940138d4fe51#simulator' --no-write-lock-file -o result-simulator
+          nix build 'github:logos-co/logos-keycard-module/b810e623bc93045a1eb3379a94c807a304a70a37#install' --no-write-lock-file -o result-module
+          nix build 'github:logos-co/logos-keycard-module/b810e623bc93045a1eb3379a94c807a304a70a37#simulator' --no-write-lock-file -o result-simulator
         code_block: |
           nix build 'github:logos-co/logos-keycard-module#install' -o result-module
           nix build 'github:logos-co/logos-keycard-module#simulator' -o result-simulator
