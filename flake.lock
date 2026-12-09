@@ -8,11 +8,11 @@
         "logos-signer-interface": "logos-signer-interface"
       },
       "locked": {
-        "lastModified": 1796658063,
-        "narHash": "sha256-A9h1xogvF2nQ/KjjkJSF6KpVgn0Ef3MlTBHtR8J8qkM=",
+        "lastModified": 1796847716,
+        "narHash": "sha256-rhokzxxf/m7ANNGWX0C3JeUgubZORWf8C+xEufDiDao=",
         "owner": "logos-co",
         "repo": "logos-keycard-module",
-        "rev": "c9ae10aa50ed695c13f98ca9a8a16d783f0ccbe3",
+        "rev": "b810e623bc93045a1eb3379a94c807a304a70a37",
         "type": "github"
       },
       "original": {
